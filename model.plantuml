@@ -1,0 +1,216 @@
+
+@startuml
+title 目标策略建模
+
+hide empty members
+skinparam classAttributeIconSize 0
+
+skinparam class {
+    BackgroundColor #FFE6CC
+    BorderColor #808080
+}
+
+package "意图域 (Intent)" {
+
+    class Intent {
+        +intentId: string
+        +intentMgmtMode: Enum
+        +state: string
+        +enable: boolean
+        +enableTime: long
+        +disableTime: long
+        +description: string
+        +constraints: Constraint[*]
+        +expectations: Expectation[*]
+        +policyRef: Policy
+        +preference: Preference
+        +utilityFormulaRef: UtilityFormula
+        +expectSelectivity: Selectivity
+        +constraintSelectivity: Selectivity
+    }
+
+    class Expectation {
+        +objects: Object[*]
+        +targets: Target[*]
+        +constraints: Constraint[*]
+        +weight: int
+        +constraintSelectivity: Selectivity
+    }
+
+    class "Object" as IntentObject {
+        +objectType: string
+        +instanceId: string
+        +constraints: Constraint[*]
+        +constraintSelectivity: Selectivity
+    }
+
+    class Target {
+        +name: string
+        +operator: string
+        +value: string
+        +unit: string
+        +weight: int
+        +condition: Condition
+        +constraints: Constraint[*]
+        +constraintSelectivity: Selectivity
+    }
+
+    class Preference {
+        +priority: string
+        +preemptionCapability: boolean
+        +weight: int
+    }
+
+    class UtilityFormula {
+        +functionId: string
+        +utilityParameters: UtilityParameter[*]
+    }
+
+    class UtilityParameter {
+        +name: string
+        +paraWeight: int
+    }
+
+    class "IntentReport?" as IntentReport
+    class "ImplicitIntent?" as ImplicitIntent
+}
+
+package "约束域 (Constraint)" {
+
+    abstract class Constraint {
+        +attribute: string
+        +condition: Condition
+        +valueRangeType: ValueRangeType
+        +invariant: boolean
+    }
+
+    class TimeWindowConstraint
+    class SchedulingTimeConstraint
+}
+
+package "策略域 (Policy / Rule)" {
+
+    class Policy {
+        +policyId: string
+        +description: string
+        +rules: Rule[*]
+    }
+
+    class Rule {
+        +event: Event
+        +condition: Condition
+        +action: Action
+    }
+
+    class Event {
+        +name: string
+        +eventType: string
+    }
+
+    class Action {
+        +actionName: string
+        +actionType: string
+        +taskType: string
+    }
+
+    class EventRule {
+        +condition: Condition
+    }
+}
+
+package "条件与指标域 (Condition / Metric)" {
+
+    class Condition {
+        +expression: string
+        +dependencies: string[*]
+    }
+
+    class Metric {
+        +condition: Condition
+        +value: string / condition.expression
+        +payload: json
+        +metricType: enum
+        +constraints: Constraint
+        +sourceObject: string
+        +sourceAttribute: string
+    }
+
+    class Selectivity {
+        +members: string[*]
+        +selectType: enum
+    }
+}
+
+package "模板域 (Template)" {
+
+    class IntentTemplate {
+        +templateName: string
+        +constraints: Constraint[*]
+        +expectationTemplate: ExpectationTemplate[*]
+        +preference: Preference
+        +intentMgmtMode: enum
+        +state: enum
+        +enable: boolean
+        +policyRef: Policy
+        +utilityFormulaRef: UtilityFormula
+        +expectationSelectivity: Selectivity
+        +constraintSelectivity: Selectivity
+    }
+
+    class ExpectationTemplate {
+        +targets: Target[*]
+        +constraints: Constraint[*]
+        +weight: int
+        +constraintSelectivity: Selectivity
+        +preference: Preference
+        +objectTypes: string[*]
+    }
+}
+
+' ==================== 组合关系 ====================
+
+Intent *-- "1..*" Expectation
+Expectation *-- "1..*" IntentObject
+Expectation *-- "1..*" Target
+
+Intent *-- "0..*" Constraint
+Expectation *-- "0..*" Constraint
+IntentObject *-- "0..*" Constraint
+Target *-- "0..*" Constraint
+
+Intent *-- "0..1" Preference
+Expectation *-- "0..1" Preference
+Target *-- "0..1" Preference
+
+Intent *-- UtilityFormula
+UtilityFormula *-- "1..*" UtilityParameter
+
+Policy *-- "1..*" Rule
+Rule *-- "0..*" Event
+Rule *-- "0..*" Condition
+Rule *-- "1..*" Action
+
+Target *-- Condition
+
+IntentTemplate *-- "1..*" ExpectationTemplate
+ExpectationTemplate *-- "1..*" Constraint
+
+Metric *-- Constraint
+Metric *-- Metric : 自组合
+
+Condition *-- EventRule
+
+' ==================== 泛化关系 ====================
+
+Constraint <|-- TimeWindowConstraint
+Constraint <|-- SchedulingTimeConstraint
+
+' ==================== 依赖关系 ====================
+
+Intent ..> Policy
+Target ..> Metric
+EventRule ..> Target
+Metric ..> Condition
+Intent ..> EventRule
+
+@enduml

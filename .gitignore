@@ -1,0 +1,6 @@
+data/
+node_modules/
+output/
+*.sqlite*
+*.log
+.playwright-cli/
