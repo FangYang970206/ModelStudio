@@ -1,0 +1,192 @@
+{
+  "startedAt": "2026-12-20T16:38:07.342Z",
+  "stages": {
+    "panelOpened": true,
+    "skillImported": {
+      "name": "quality-review",
+      "scope": "global",
+      "trigger": "auto"
+    },
+    "skillSelectedInComposer": true,
+    "firstProposal": {
+      "state": "pending",
+      "operations": 2,
+      "toolCards": 3,
+      "skillInstructionsReachedModel": true
+    },
+    "appliedToNewVersion": {
+      "name": "V2",
+      "revision": 1,
+      "sourceV1Unchanged": true,
+      "targetFieldsAndIndexesVerified": true
+    },
+    "historyAfterReturn": {
+      "threadVisibleOnV1": true,
+      "messagesRestored": true,
+      "proposalShowsApplied": true
+    },
+    "appliedToCurrentAndUndone": {
+      "appliedRevision": 2,
+      "afterUndoRevision": 3,
+      "contentRestored": true,
+      "undoIsNewRevision": true
+    },
+    "panelResize": {
+      "dragDelta": 64,
+      "keyboardStep": 16,
+      "min": 320,
+      "max": 608,
+      "restored": 400
+    },
+    "offlineHtml": {
+      "externalRequests": 0,
+      "noAiBootstrap": true,
+      "noAiPanelOrBridge": true,
+      "offlineErrors": []
+    },
+    "drawerKeyboard": {
+      "tabTrap": true,
+      "escapeCloses": true,
+      "reopenViaToggle": true,
+      "focusLoopsChecked": 70
+    }
+  },
+  "viewports": {
+    "1440x900": {
+      "innerWidth": 1440,
+      "innerHeight": 900,
+      "hostHidden": false,
+      "host": {
+        "x": 1040,
+        "y": 66,
+        "width": 400,
+        "height": 834,
+        "right": 1440,
+        "bottom": 900
+      },
+      "hostClass": "ms-ai-host docked",
+      "drawer": false,
+      "backdropHidden": true,
+      "documentScrollWidth": 1440,
+      "bodyScrollWidth": 1440,
+      "horizontalOverflow": 0,
+      "hostHorizontalOverflow": 0,
+      "send": {
+        "x": 1352,
+        "y": 819,
+        "width": 67,
+        "height": 29,
+        "right": 1419,
+        "bottom": 848,
+        "visible": true
+      },
+      "controlsInside": true,
+      "navButtonCount": 5
+    },
+    "1024x768": {
+      "innerWidth": 1024,
+      "innerHeight": 768,
+      "hostHidden": false,
+      "host": {
+        "x": 624,
+        "y": 0,
+        "width": 400,
+        "height": 768,
+        "right": 1024,
+        "bottom": 768
+      },
+      "hostClass": "ms-ai-host drawer",
+      "drawer": true,
+      "backdropHidden": false,
+      "documentScrollWidth": 1024,
+      "bodyScrollWidth": 1024,
+      "horizontalOverflow": 0,
+      "hostHorizontalOverflow": 0,
+      "send": {
+        "x": 936,
+        "y": 687,
+        "width": 67,
+        "height": 29,
+        "right": 1003,
+        "bottom": 716,
+        "visible": true
+      },
+      "controlsInside": true,
+      "navButtonCount": 5
+    },
+    "390x844": {
+      "innerWidth": 390,
+      "innerHeight": 844,
+      "hostHidden": false,
+      "host": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 844,
+        "right": 390,
+        "bottom": 844
+      },
+      "hostClass": "ms-ai-host drawer",
+      "drawer": true,
+      "backdropHidden": false,
+      "documentScrollWidth": 390,
+      "bodyScrollWidth": 390,
+      "horizontalOverflow": 0,
+      "hostHorizontalOverflow": 0,
+      "send": {
+        "x": 302,
+        "y": 744,
+        "width": 67,
+        "height": 29,
+        "right": 369,
+        "bottom": 773,
+        "visible": true
+      },
+      "controlsInside": true,
+      "navButtonCount": 5
+    },
+    "360x800": {
+      "innerWidth": 360,
+      "innerHeight": 800,
+      "hostHidden": false,
+      "host": {
+        "x": 0,
+        "y": 0,
+        "width": 360,
+        "height": 800,
+        "right": 360,
+        "bottom": 800
+      },
+      "hostClass": "ms-ai-host drawer",
+      "drawer": true,
+      "backdropHidden": false,
+      "documentScrollWidth": 360,
+      "bodyScrollWidth": 360,
+      "horizontalOverflow": 0,
+      "hostHorizontalOverflow": 0,
+      "send": {
+        "x": 275,
+        "y": 700,
+        "width": 67,
+        "height": 29,
+        "right": 342,
+        "bottom": 729,
+        "visible": true
+      },
+      "controlsInside": true,
+      "navButtonCount": 5
+    }
+  },
+  "screenshots": [
+    "desktop-applied-v2.png",
+    "desktop-chat.png",
+    "offline-standalone.png",
+    "narrow-1024.png",
+    "narrow-390-chat.png",
+    "narrow-360-chat.png"
+  ],
+  "runtimeErrors": [],
+  "httpErrors": [],
+  "passed": true,
+  "completedAt": "2026-12-20T16:38:16.141Z"
+}

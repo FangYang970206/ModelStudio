@@ -1,17 +1,23 @@
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, mkdirSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse, validatePackage, packageFormat } from './model.mjs'
+import { createAiService } from './ai/server/routes.mjs'
+import { AiError, errorBody } from './ai/server/errors.mjs'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const read = file => readFileSync(resolve(root,file), 'utf8')
 const seed = parse(read('model.plantuml'))
 // 组合为一个页面，使导出的 HTML 在离线环境也能编辑。
-function page() {
+function page(boot={enabled:false}, csrf='') {
   const code = ['model.mjs','workspace.js','editor.js','excel.js','excel-reader.js'].map(read).join('\n')
+  const bootJson=JSON.stringify(boot).replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('&','\\u0026')
   return read('index.html').replace('/* styles */', () => read('editor.css')+read('studio.css'))
+    .replace('/* ai-boot */', () => bootJson)
+    .replace('/* ai-csrf */', () => csrf)
     .replace('/* app */', () => code+'\nstart()')
 }
 function fail(status,message) { throw Object.assign(new Error(message),{status}) }
@@ -38,6 +44,7 @@ function repository(file) {
     const {content,...meta}=row
     return {...meta,...JSON.parse(content)}
   }
+  let onSaved=null
   function save(project,id,{name,domains,data,revision}) {
     try { validatePackage({format:packageFormat,name,domains,data},false) }
     catch { fail(422,'模型、引用或索引配置无效') }
@@ -47,6 +54,7 @@ function repository(file) {
       const result=sql.prepare('UPDATE versions SET name=?,content=?,revision=revision+1 WHERE project_id=? AND id=? AND revision=?')
         .run(name,content,project,id,revision)
       if(!result.changes)fail(409,'版本已在其他窗口更改，请先导出 JSON 备份，再刷新页面')
+      try { onSaved?.(project,id,revision+1) } catch {}
       return {revision:revision+1}
     }
     const added=sql.prepare('INSERT INTO versions(project_id,name,content) VALUES(?,?,?)').run(project,name,content)
@@ -79,24 +87,52 @@ function repository(file) {
     if((method==='POST'&&!match[2])||(method==='PUT'&&id))return save(project,id,body)
     fail(405,'不支持的操作')
   }
-  return {api,close:()=>sql.close()}
+  return {api,close:()=>sql.close(),sql,set onSaved(fn){onSaved=fn}}
 }
 
-export function studio(file) {
-  const html=page(), store=repository(file)
+export function studio(file,options={}) {
+  const store=repository(file)
+  const csrf=randomBytes(24).toString('hex')
+  let ai=null, boot={enabled:false}
+  const wanted=process.env.MODELSTUDIO_AI_ENABLED!=='0' && options.aiDir
+  if(wanted){
+    try{
+      ai=createAiService({sql:store.sql,root,dataDir:options.aiDir,env:options.env||process.env,now:options.now||(()=>Date.now()),backup:options.backup!==false})
+      boot=ai.boot()
+      store.onSaved=(pid,vid,revision)=>ai?.engine.onVersionSaved(pid,vid,revision)
+    }catch(error){
+      console.error('AI initialization failed',error?.code||'ai_init_error')
+      ai=null
+      boot={enabled:true,buildAvailable:false,initFailed:true,repair:'AI 初始化失败，已停用 AI 且保留原编辑功能。请检查 data 目录权限、迁移备份和服务日志后重启。'}
+    }
+  }
+  const html=page(boot,csrf)
   const server=createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('X-Frame-Options','DENY')
     res.setHeader('Content-Type','application/json; charset=utf-8')
+    const rawPath=(req.url||'/').split('?')[0]
+    const isAiPath=rawPath.startsWith('/api/ai/') || /^\/api\/projects\/\d+\/versions\/\d+\/ai(?:\/|$)/.test(rawPath)
     try {
       const host=req.headers.host
-      if(!/^(localhost|127\.0\.0\.1):\d+$/.test(host) ||
-        (req.headers.origin && req.headers.origin!=='http://'+host))fail(403,'仅支持本机同源访问')
-      const path=req.url.split('?')[0]
+      if(!/^(localhost|127\.0\.0\.1):\d+$/.test(host) || (req.headers.origin && req.headers.origin!=='http://'+host)){
+        if(isAiPath)throw new AiError(403,'origin_forbidden','仅支持本机同源访问。')
+        fail(403,'仅支持本机同源访问')
+      }
+      const url=new URL(req.url,'http://'+host)
+      const path=url.pathname
       if(path==='/'&&req.method==='GET') {
         res.setHeader('Content-Type','text/html; charset=utf-8')
         return res.end(html)
+      }
+      if(ai && ai.asset(req,res,url))return
+      if(isAiPath){
+        if(!ai)throw new AiError(503,'ai_unavailable',boot.repair||'AI 助手未启用。',{retryable:false})
+        if(!['GET','HEAD'].includes(req.method) && req.headers['x-modelstudio-csrf']!==csrf){
+          throw new AiError(403,'csrf_failed','缺少或无效的本机会话防伪令牌，请刷新 ModelStudio 页面后重试。')
+        }
+        if(await ai.handle(req,res,url))return
       }
       let body
       if(req.method!=='GET'){
@@ -112,18 +148,31 @@ export function studio(file) {
       }
       res.end(JSON.stringify(store.api(req.method,path,body)))
     }catch(error){
+      if(isAiPath && !res.headersSent){
+        const result=errorBody(error)
+        res.statusCode=result.status
+        if(result.status===500)console.error('AI request failed',result.body.code)
+        res.end(JSON.stringify(result.body))
+        return
+      }
       const duplicate=error.errcode===2067
       res.statusCode=duplicate?409:error.status||500
       if(res.statusCode===500)console.error('Request failed',error.code)
       res.end(JSON.stringify({message:duplicate?'项目或版本名称已存在':error.status?error.message:'数据服务异常'}))
     }
   })
-  server.once('close',store.close)
+  server.once('close',()=>{try{ai?.close()}catch{};store.close()})
   return server
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const directory=resolve(root,'data')
   mkdirSync(directory,{recursive:true})
   const port=Number(process.env.PORT||4317)
-  studio(resolve(directory,'studio.sqlite')).listen(port,'127.0.0.1',()=>console.log('ModelStudio listening at http://127.0.0.1:'+port))
+  if(process.env.MODELSTUDIO_AI_ENABLED!=='0'){
+    try{
+      const {buildAi}=await import('./scripts/build-ai.mjs')
+      await buildAi({silent:true})
+    }catch(error){console.error('AI build failed; editor continues without bundled AI assets.',error?.code||'build_failed')}
+  }
+  studio(resolve(directory,'studio.sqlite'),{aiDir:directory}).listen(port,'127.0.0.1',()=>console.log('ModelStudio listening at http://127.0.0.1:'+port))
 }

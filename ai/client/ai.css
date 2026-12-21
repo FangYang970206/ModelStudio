@@ -1,0 +1,525 @@
+/* 所有 AI 面板、弹层与浮层均挂载在 .ms-ai-host 内；样式不泄漏到原编辑器。 */
+.ms-ai-host{--ai-ink:#173237;--ai-muted:#667b82;--ai-line:#dce8e5;--ai-paper:#f4f8f7;--ai-teal:#087a6b;--ai-teal-dark:#045e54;--ai-mint:#e6f5f1;--ai-danger:#a8323e;--ai-warn:#9a5a10;color:var(--ai-ink);font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;text-align:left;isolation:isolate}
+.ms-ai-host *,.ms-ai-host *:before,.ms-ai-host *:after{box-sizing:border-box}
+.ms-ai-host button,.ms-ai-host input,.ms-ai-host select,.ms-ai-host textarea{font:inherit;color:inherit}
+.ms-ai-host button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:6px 10px;border:1px solid var(--ai-line);border-radius:8px;background:#fff;white-space:nowrap;font-weight:500;line-height:1.3;transition:background .14s,border-color .14s,color .14s,box-shadow .14s}
+.ms-ai-host button:hover{background:#f0f8f5;color:var(--ai-teal-dark);border-color:#bbd8d1}
+.ms-ai-host button:disabled{opacity:.46;cursor:not-allowed;box-shadow:none}
+.ms-ai-host button:focus-visible,.ms-ai-host input:focus-visible,.ms-ai-host select:focus-visible,.ms-ai-host textarea:focus-visible,.ms-ai-host summary:focus-visible{outline:2px solid #2ca995;outline-offset:1px}
+.ms-ai-host input,.ms-ai-host select,.ms-ai-host textarea{min-width:0;max-width:100%;border:1px solid var(--ai-line);border-radius:8px;background:#fff;padding:7px 9px;line-height:1.4}
+.ms-ai-host select{cursor:pointer}
+.ms-ai-host label{display:grid;gap:5px;align-items:stretch;white-space:normal;font-size:12.5px;color:#344e55}
+.ms-ai-host small,.ms-ai-host .muted,.ms-ai-host summary{color:var(--ai-muted);font-size:12px}
+.ms-ai-host summary{cursor:pointer}
+.ms-ai-host summary::-webkit-details-marker{display:none}
+.ms-ai-host summary{list-style:none}
+.ms-ai-host h2,.ms-ai-host h3,.ms-ai-host h4,.ms-ai-host p{margin:0}
+.ms-ai-host h4{font-size:13.5px}
+.ms-ai-host a{color:var(--ai-teal)}
+.ms-ai-host code,.ms-ai-host pre{font-family:Consolas,"Cascadia Mono","Courier New",monospace}
+.ms-ai-host .clip{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ms-ai-host .push{margin-left:auto}
+.ms-ai-host .srOnly{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ms-ai-host .ms-icon{flex:none;vertical-align:middle}
+.ms-ai-host .aiPanel{position:relative;display:flex;flex-direction:column;min-height:0;height:100%;width:100%;background:linear-gradient(180deg,#f7faf9 0,#f1f6f5 100%);overflow:hidden}
+.ms-ai-host .aiHeader{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:none;min-height:56px;height:auto;padding:9px 12px 8px;border-bottom:1px solid var(--ai-line);background:#fff;z-index:2}
+.ms-ai-host .aiBrand{display:flex;align-items:center;gap:9px;min-width:0}
+.ms-ai-host .aiBrandGlyph{display:grid;place-items:center;width:32px;height:32px;flex:none;color:#fff;background:linear-gradient(135deg,#087a6b,#0b9985);border-radius:10px;box-shadow:0 3px 10px #087a6b2e}
+.ms-ai-host .aiBrand strong{display:block;font-size:14.5px;letter-spacing:.1px;color:#123138}
+.ms-ai-host .aiBrand small{display:block;font-size:11px;line-height:1.2;margin-top:1px}
+.ms-ai-host .aiNav{display:flex;align-items:center;gap:2px;flex-wrap:wrap;justify-content:flex-end;height:auto;overflow:visible;padding:0;border:0;background:transparent}
+.ms-ai-host .aiNav button{border-color:transparent;background:transparent;padding:5px 6px;font-size:11.5px;color:#466168;height:auto;border-radius:7px}
+.ms-ai-host .aiNav button:hover{background:var(--ai-mint);color:var(--ai-teal-dark);border-color:transparent}
+.ms-ai-host .aiNav button:last-child{color:var(--ai-muted)}
+.ms-ai-host .threadShell{position:relative;flex:1;min-height:0;display:flex}
+.ms-ai-host .threadRoot{display:flex;flex-direction:column;flex:1;min-height:0;position:relative}
+.ms-ai-host .threadViewport{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:16px 13px 20px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#c5d7d2 transparent;touch-action:pan-y}
+.ms-ai-host .threadViewport>:first-child{margin-top:0}
+.ms-ai-host .threadLoading{display:grid;justify-items:center;padding:34px 0}
+.ms-ai-host .ms-loading{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--ai-muted);font-size:12.5px;padding:18px}
+.ms-ai-host .spinner{display:inline-block;width:15px;height:15px;border:2px solid #c8ded8;border-top-color:var(--ai-teal);border-radius:50%;animation:aiSpin .8s linear infinite;flex:none}
+.ms-ai-host .spinner.tiny{width:10px;height:10px;border-width:1.5px}
+@keyframes aiSpin{to{transform:rotate(360deg)}}
+.ms-ai-host .ms-empty{display:grid;justify-items:center;text-align:center;gap:9px;padding:34px 22px;color:var(--ai-muted);font-size:13px}
+.ms-ai-host .ms-empty .emptyIcon{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;color:var(--ai-teal);background:var(--ai-mint)}
+.ms-ai-host .ms-empty strong{font-size:15px;color:#233f46}
+.ms-ai-host .welcome{display:flex;flex-direction:column;align-items:center;text-align:center;padding:14px 2px 8px;gap:10px}
+.ms-ai-host .welcomeOrb{display:grid;place-items:center;width:62px;height:62px;border-radius:21px;color:#fff;background:radial-gradient(circle at 32% 25%,#2fc3a9,#087a6b 60%,#045e54);box-shadow:0 10px 26px #087a6b38;margin:12px 0 4px}
+.ms-ai-host .welcome h2{font-size:19px;letter-spacing:-.2px;color:#14353b}
+.ms-ai-host .welcome p{max-width:330px;color:var(--ai-muted);font-size:12.5px;line-height:1.7}
+.ms-ai-host .welcome kbd{font:11px Consolas,monospace;padding:1px 5px;border:1px solid #cbded8;border-radius:5px;background:#fff;color:var(--ai-teal-dark)}
+.ms-ai-host .quickPrompts{display:grid;gap:8px;width:100%;margin-top:6px}
+.ms-ai-host .quickPrompts button{display:flex;align-items:center;justify-content:flex-start;gap:10px;text-align:left;width:100%;white-space:normal;padding:10px 11px;border-radius:12px;background:#ffffffd9;box-shadow:0 2px 7px #1732370a}
+.ms-ai-host .quickPrompts button>span{display:grid;place-items:center;width:29px;height:29px;border-radius:9px;background:var(--ai-mint);color:var(--ai-teal)}
+.ms-ai-host .quickPrompts button div{display:grid;gap:1px;min-width:0}
+.ms-ai-host .quickPrompts b{font-size:12.5px;color:#1c3c43}
+.ms-ai-host .quickPrompts small{font-size:11px}
+.ms-ai-host .welcomeHint{display:flex;align-items:flex-start;gap:5px;text-align:left;padding:8px 10px;margin-top:4px;background:#edf6f3;border:1px solid #d8e9e4;border-radius:10px;color:#456169;font-size:11px;line-height:1.6}
+
+/* 消息 */
+.ms-ai-host .msg{margin:0 0 18px;min-width:0}
+.ms-ai-host .msgMeta{display:flex;align-items:center;gap:6px;margin:0 2px 5px;color:var(--ai-muted);font-size:11px;font-weight:600;letter-spacing:.1px}
+.ms-ai-host .msgAvatar{display:grid;place-items:center;width:22px;height:22px;flex:none;border-radius:7px;background:#dcece8;color:var(--ai-teal-dark);font-size:10.5px;font-weight:700}
+.ms-ai-host .msg-assistant .msgAvatar{background:linear-gradient(135deg,#087a6b,#0c9a85);color:#fff}
+.ms-ai-host .msgMeta time{margin-left:auto;font-weight:400;color:#91a3a7;font-size:10.5px}
+.ms-ai-host .runState{padding:1px 5px;border-radius:20px;font-size:10px;font-weight:500;background:#edf5f3;color:#52706d}
+.ms-ai-host .runState.run-completed{background:#e5f5ed;color:#167051}.ms-ai-host .runState.run-failed{background:#fbe9ea;color:#a8323e}.ms-ai-host .runState.run-cancelled,.ms-ai-host .runState.run-interrupted{background:#fff2dd;color:#89520c}
+.ms-ai-host .msgBody{min-width:0;overflow-wrap:anywhere}
+.ms-ai-host .msg-assistant .msgBody{padding:12px 13px 9px;border:1px solid #dbe8e4;border-radius:4px 15px 15px 15px;background:#fff;box-shadow:0 3px 12px #153a3408}
+.ms-ai-host .msg-user .msgBody{width:fit-content;max-width:94%;margin-left:auto;padding:9px 12px 5px;background:#086f62;color:#fff;border-radius:14px 4px 14px 14px;box-shadow:0 4px 12px #086f6226}
+.ms-ai-host .msg-user .msgMeta{justify-content:flex-end}
+.ms-ai-host .msg-user .msgActions{justify-content:flex-end}
+.ms-ai-host .msgActions{display:flex;align-items:center;flex-wrap:wrap;gap:3px;margin-top:4px;min-height:25px}
+.ms-ai-host .msg-user .msgActions .ghostBtn{color:#ecfffa;border-color:#ffffff35;background:#ffffff12}
+.ms-ai-host .msg-user .msgActions .ghostBtn:hover{background:#ffffff24;color:#fff}
+.ms-ai-host .msg-user .msgActions .ghostBtn .ms-icon{color:#d9f5ed}
+.ms-ai-host .streamingLine{display:flex;align-items:center;gap:6px;color:var(--ai-muted);font-size:11.5px;margin:5px 0 2px}
+.ms-ai-host .typingDots{display:inline-flex;gap:3px}
+.ms-ai-host .typingDots i{display:block;width:5px;height:5px;border-radius:50%;background:#1a9b86;animation:aiPulse 1.2s infinite ease-in-out}
+.ms-ai-host .typingDots i:nth-child(2){animation-delay:.16s}.ms-ai-host .typingDots i:nth-child(3){animation-delay:.32s}
+@keyframes aiPulse{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-2px)}}
+.ms-ai-host .msgError{display:flex;align-items:flex-start;gap:9px;margin-top:8px;padding:10px 11px;border:1px solid #efcdd0;border-radius:10px;background:#fff5f5;color:#8e2b37;font-size:12px}
+.ms-ai-host .msgError strong{display:block;color:#84212e;font-size:12.5px}
+.ms-ai-host .msgError p{margin:2px 0 0;line-height:1.6}
+.ms-ai-host .msgError small{display:block;margin-top:4px;color:#9b5a60;font-size:11px}
+.ms-ai-host .editMessage{display:grid;gap:7px}
+.ms-ai-host .editMessage textarea{width:100%;resize:vertical;min-height:70px;color:var(--ai-ink);background:#fff}
+.ms-ai-host .editActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.ms-ai-host .editActions small{flex-basis:100%;color:var(--ai-muted);line-height:1.5}
+.ms-ai-host .attachmentView,.ms-ai-host .attachmentChip{border:1px solid var(--ai-line);border-radius:8px;background:#ffffffb8}
+.ms-ai-host .attachmentView{margin-top:7px;font-size:12px}
+.ms-ai-host .attachmentView summary{display:flex;align-items:center;gap:6px;padding:6px 8px;color:#2e5c60}
+.ms-ai-host .attachmentView pre,.ms-ai-host .attachmentChip pre{max-height:220px;overflow:auto;margin:0;padding:9px 10px;border-top:1px solid var(--ai-line);font-size:11px;white-space:pre-wrap;background:#f5f9f8;color:#334b51}
+.ms-ai-host .attachmentCount{display:flex;align-items:center;gap:4px;margin-top:4px;font-size:11px;color:#d8f4ee}
+.ms-ai-host .referenceRow{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:8px}
+.ms-ai-host .referenceRow>small{font-size:11px;margin-right:2px}
+.ms-ai-host .msg-user .referenceRow{color:#e2faf4}.ms-ai-host .msg-user .referenceRow>small{color:#c9ece3}
+.ms-ai-host .refChip{display:inline-flex;align-items:center;gap:3px;min-width:0;max-width:100%;padding:2px 7px;border:1px solid #cbe1db;border-radius:20px;background:#f2faf7;color:#155e55;font-size:11px;line-height:1.45}
+.ms-ai-host .msg-user .refChip{border-color:#ffffff42;background:#ffffff1c;color:#effffb}
+.ms-ai-host .locateChip{cursor:pointer}
+.ms-ai-host .locateChip small{font-size:10px;opacity:.72;margin-left:1px;color:inherit}
+.ms-ai-host .locateChip:disabled{cursor:not-allowed;opacity:.55;text-decoration:line-through}
+.ms-ai-host .msg-user .attachmentView{border-color:#ffffff30;background:#ffffff12;color:#eafff9}
+.ms-ai-host .msg-user .attachmentView summary{color:#eafff9}
+
+/* Markdown 与代码 */
+.ms-ai-host .markdown{font-size:13.2px;line-height:1.7;color:#213b41;min-width:0}
+.ms-ai-host .markdown>:first-child{margin-top:0}.ms-ai-host .markdown>:last-child{margin-bottom:0}
+.ms-ai-host .markdown p{margin:0 0 8px}
+.ms-ai-host .markdown h1,.ms-ai-host .markdown h2,.ms-ai-host .markdown h3,.ms-ai-host .markdown h4{font-weight:650;line-height:1.4;margin:13px 0 6px;color:#17383e}
+.ms-ai-host .markdown h1{font-size:17px}.ms-ai-host .markdown h2{font-size:15.5px}.ms-ai-host .markdown h3{font-size:14px}.ms-ai-host .markdown h4{font-size:13px}
+.ms-ai-host .markdown ul,.ms-ai-host .markdown ol{margin:4px 0 9px;padding-left:20px}
+.ms-ai-host .markdown li{margin:2px 0}
+.ms-ai-host .markdown li>p{margin:2px 0}
+.ms-ai-host .markdown blockquote{margin:8px 0;padding:4px 10px;border-left:3px solid #8dcfc1;background:#f2faf7;border-radius:0 7px 7px 0;color:#48636a}
+.ms-ai-host .markdown a{text-decoration:underline;text-decoration-color:#81c9b9;text-underline-offset:2px}
+.ms-ai-host .markdown code:not(pre code){padding:1px 4px;border-radius:4px;background:#edf5f3;color:#145e55;font-size:.92em}
+.ms-ai-host .markdown table{display:block;width:max-content;max-width:100%;overflow:auto;border-collapse:collapse;font-size:12px;margin:8px 0}
+.ms-ai-host .markdown th,.ms-ai-host .markdown td{padding:6px 9px;border:1px solid #dce8e5;vertical-align:top;text-align:left}
+.ms-ai-host .markdown th{background:#eff7f4;font-weight:600;white-space:nowrap}
+.ms-ai-host .markdown hr{border:0;border-top:1px solid var(--ai-line);margin:12px 0}
+.ms-ai-host .blockedLink,.ms-ai-host .remoteImageBlocked{display:inline-block;padding:1px 5px;border:1px dashed #b9c9c7;border-radius:4px;color:var(--ai-muted);font-size:12px}
+.ms-ai-host .remoteImageBlocked{background:#f3f7f6}
+.ms-ai-host .codeBlock{position:relative;margin:8px 0;border:1px solid #d9e6e2;border-radius:9px;overflow:hidden;background:#f5f9f8}
+.ms-ai-host .codeBlock pre{margin:0;padding:10px 10px 9px;overflow:auto;font-size:11.5px;line-height:1.55;color:#273e43;tab-size:2}
+.ms-ai-host .codeCopy{position:absolute;right:6px;top:6px;z-index:1;padding:2px 6px;font-size:10.5px;background:#ffffffd9;border-color:#cddfda;color:#456661}
+.ms-ai-host .msg-user .markdown{color:#fff}
+.ms-ai-host .msg-user .markdown h1,.ms-ai-host .msg-user .markdown h2,.ms-ai-host .msg-user .markdown h3,.ms-ai-host .msg-user .markdown h4{color:#fff}
+.ms-ai-host .msg-user .markdown code:not(pre code){background:#ffffff24;color:#eafff9}
+.ms-ai-host .msg-user .markdown blockquote{background:#ffffff14;border-left-color:#8be2cf;color:#eafff9}
+.ms-ai-host .msg-user .codeBlock{background:#ffffff12;border-color:#ffffff30}
+.ms-ai-host .msg-user .codeBlock pre{color:#effffb}
+.ms-ai-host .msg-user .codeCopy{background:#ffffff24;border-color:#ffffff38;color:#effffb}
+.ms-ai-host .hljs-comment,.ms-ai-host .hljs-quote{color:#7b9297;font-style:italic}.ms-ai-host .hljs-keyword,.ms-ai-host .hljs-selector-tag{color:#7b43a1}.ms-ai-host .hljs-string,.ms-ai-host .hljs-attr{color:#1b7b58}.ms-ai-host .hljs-number,.ms-ai-host .hljs-literal{color:#a35c15}.ms-ai-host .hljs-title,.ms-ai-host .hljs-section{color:#1a5ca8}.ms-ai-host .hljs-built_in,.ms-ai-host .hljs-type{color:#965021}
+.ms-ai-host .msg-user .hljs-comment,.ms-ai-host .msg-user .hljs-keyword,.ms-ai-host .msg-user .hljs-string,.ms-ai-host .msg-user .hljs-number,.ms-ai-host .msg-user .hljs-title{color:#d5fff5}
+
+/* 工具与引用 */
+.ms-ai-host .toolRecord{margin:6px 0;border:1px solid #dde8e5;border-radius:9px;background:#f8fbfa;font-size:12px}
+.ms-ai-host .toolRecord summary{display:flex;align-items:center;gap:6px;padding:7px 8px;min-width:0;color:#35545a}
+.ms-ai-host .toolRecord summary>b{font-weight:600;flex:none;font-size:11.5px;color:#204a4b}
+.ms-ai-host .toolRecord summary code{font-size:10.5px;color:#6d878b;flex:none}
+.ms-ai-host .toolRecord summary .toolSummary{flex:1;color:#607a7e;font-size:11.5px}
+.ms-ai-host .toolRecord summary>small{flex:none;font-size:10.5px;color:#91a3a6}
+.ms-ai-host .toolRecord summary>.ms-icon{flex:none;transition:transform .15s;color:#7d969a}
+.ms-ai-host .toolRecord[open] summary>.ms-icon{transform:rotate(180deg)}
+.ms-ai-host .toolState{display:grid;place-items:center;flex:none;width:17px;height:17px;border-radius:50%;font-size:10.5px;font-weight:700;line-height:1;background:#e4f3ed;color:#16715c}
+.ms-ai-host .tool-error .toolState{background:#fbe7e8;color:#a7333e}
+.ms-ai-host .tool-running .toolState{background:#fff0db;color:#8d5815}
+.ms-ai-host .toolDetail{display:grid;gap:4px;padding:8px 10px 9px;border-top:1px solid #e3ecea;color:#4d676c;font-size:11.5px;overflow-wrap:anywhere}
+.ms-ai-host .toolDetail small{font-size:10.5px;color:#7a9296;line-height:1.6}
+.ms-ai-host .proposalStack{display:grid;gap:10px;margin-top:10px}
+.ms-ai-host .proposalCard{border:1px solid #cddfd9;border-radius:13px;background:#fff;overflow:hidden;box-shadow:0 4px 16px #173b340d}
+.ms-ai-host .proposalCard.state-applied{border-color:#b9dccd}.ms-ai-host .proposalCard.state-superseded,.ms-ai-host .proposalCard.state-discarded,.ms-ai-host .proposalCard.state-stale,.ms-ai-host .proposalCard.state-expired{background:#fafcfc;box-shadow:none}
+.ms-ai-host .proposalHead{display:flex;align-items:center;gap:8px;padding:9px 11px;background:linear-gradient(90deg,#eaf7f2,#f5fbf8);border-bottom:1px solid #deece7}
+.ms-ai-host .proposalSeal{display:grid;place-items:center;width:27px;height:27px;border-radius:8px;color:#fff;background:#0b806f;flex:none}
+.ms-ai-host .proposalHead>div{display:grid;min-width:0;gap:1px}.ms-ai-host .proposalHead strong{font-size:12.5px;color:#133e3c}.ms-ai-host .proposalHead small{font-size:10.5px;line-height:1.2}
+.ms-ai-host .stateBadge{margin-left:auto;flex:none;padding:2px 7px;border-radius:20px;background:#e6f4ef;color:#176654;font-size:10.5px;font-weight:600}
+.ms-ai-host .stateBadge.state-superseded,.ms-ai-host .stateBadge.state-stale,.ms-ai-host .stateBadge.state-expired,.ms-ai-host .stateBadge.state-discarded{background:#edf1f0;color:#5d7276}
+.ms-ai-host .proposalCard>h4{padding:11px 12px 4px;font-size:13.5px;font-weight:650;color:#17383e;line-height:1.55}
+.ms-ai-host .proposalCounts{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;padding:0 12px 7px;font-size:11px;color:#607a7e}
+.ms-ai-host .proposalCounts span{white-space:nowrap}
+.ms-ai-host .countAdd{color:#176f50}.ms-ai-host .countRemove{color:#a63542}.ms-ai-host .countChange{color:#93600d}
+.ms-ai-host .proposalChanges{display:grid;gap:3px;margin:0 11px 9px;padding:8px 9px;background:#f7faf9;border:1px solid #e1ece9;border-radius:9px}
+.ms-ai-host .changeMini{display:flex;align-items:center;gap:6px;font-size:11.5px;min-width:0}
+.ms-ai-host .changeMini span:last-child{min-width:0}
+.ms-ai-host .kindMark{display:inline-grid;place-items:center;flex:none;width:16px;height:16px;border-radius:4px;font:700 12px/1 Consolas,monospace;background:#e8f3ee;color:#126750}
+.ms-ai-host .remove .kindMark,.ms-ai-host .kindMark.remove{background:#fae7e9;color:#9c2a37}
+.ms-ai-host .change .kindMark,.ms-ai-host .kindMark.change,.ms-ai-host .reorder .kindMark,.ms-ai-host .kindMark.reorder{background:#fff0d8;color:#8c5607}
+.ms-ai-host .proposalCard .changeMini.remove .kindMark{background:#fae7e9;color:#9c2a37}.ms-ai-host .proposalCard .changeMini.change .kindMark{background:#fff0d8;color:#8c5607}
+.ms-ai-host .riskBox{margin:0 11px 9px;padding:8px 9px;border:1px solid #ecd6b9;border-radius:10px;background:#fffaf3}
+.ms-ai-host .riskTitle{display:flex;align-items:center;gap:5px;color:#86530e;font-size:11.5px;font-weight:600;margin-bottom:5px}
+.ms-ai-host .riskItem{display:flex;align-items:flex-start;gap:7px;padding:5px 0;font-size:11.5px;color:#584330;cursor:pointer}
+.ms-ai-host .riskItem+.riskItem{border-top:1px solid #f0e4d3}
+.ms-ai-host .riskItem input{margin:3px 0 0;width:14px;height:14px;flex:none;accent-color:#0e7e6c}
+.ms-ai-host .riskItem span{display:grid;gap:2px;min-width:0}
+.ms-ai-host .riskItem b{font-size:11.5px;font-weight:600;color:#644213;overflow-wrap:anywhere}
+.ms-ai-host .riskItem small{font-size:10.8px;line-height:1.55;color:#806445}
+.ms-ai-host .noRisk{display:flex;align-items:center;gap:5px;margin:0 12px 9px;color:#3a7266;font-size:11px}
+.ms-ai-host .notice{display:flex;align-items:flex-start;gap:6px;padding:8px 9px;border:1px solid #d8e6e3;border-radius:9px;background:#f2f8f6;color:#456069;font-size:11.5px;line-height:1.6}
+.ms-ai-host .notice.warn{border-color:#eed7b7;background:#fff8ee;color:#84530e}
+.ms-ai-host .notice.info{border-color:#cfe1e9;background:#f3f9fc;color:#3e5e70}
+.ms-ai-host .notice.ok{border-color:#c6e3d5;background:#f0faf4;color:#256447}
+.ms-ai-host .notice.error{border-color:#efc8cf;background:#fff4f4;color:#9c2c3a}
+.ms-ai-host .proposalCard>.notice{margin:0 11px 9px}
+.ms-ai-host .proposalActions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:0 11px 10px}
+.ms-ai-host .applyArea{padding:9px 11px 10px;background:#f4faf8;border-top:1px solid #deede8}
+.ms-ai-host .applyRow{display:flex;gap:6px;flex-wrap:wrap}
+.ms-ai-host .applyRow button{flex:1;min-width:112px}
+.ms-ai-host .expireHint,.ms-ai-host .applyGuide,.ms-ai-host .ackHint{display:block;margin-top:6px;font-size:10.5px;line-height:1.55}
+.ms-ai-host .ackHint{color:#96540d}.ms-ai-host .applyGuide{color:#668084}
+.ms-ai-host .stateNote{display:flex;align-items:flex-start;gap:5px;padding:8px 11px;border-top:1px solid #e5eeec;font-size:11px;line-height:1.6;color:#647a7e;background:#fbfdfd}
+.ms-ai-host .stateNote.appliedNote{color:#23684f}
+.ms-ai-host .newVersionRow{display:flex;gap:5px;margin-top:7px}
+.ms-ai-host .newVersionRow input{flex:1;height:32px;font-size:12px}
+.ms-ai-host .newVersionRow button{flex:none}
+
+/* 通用按钮 */
+.ms-ai-host .primaryBtn{background:linear-gradient(180deg,#0b8978,#087365);color:#fff;border-color:#086e61;box-shadow:0 1px 2px #064b4020;font-weight:600}
+.ms-ai-host .primaryBtn:hover{background:linear-gradient(180deg,#0a7e6f,#065e52);color:#fff;border-color:#065e52}
+.ms-ai-host .secondaryBtn{background:#fff;color:#1c5c55;border-color:#c4ddd6}
+.ms-ai-host .secondaryBtn:hover{background:#edf8f4;color:#0c594f;border-color:#9eccbf}
+.ms-ai-host .ghostBtn{background:transparent;border-color:transparent;color:#4f6c72;padding:4px 7px}
+.ms-ai-host .ghostBtn:hover{background:#eaf6f2;border-color:transparent;color:#0e665a}
+.ms-ai-host .ghostBtn .ms-icon{color:currentColor}
+.ms-ai-host .tiny{padding:3px 5px!important;font-size:11px!important;min-height:25px}
+.ms-ai-host .dangerText{color:var(--ai-danger)!important}
+.ms-ai-host .ghostBtn.dangerText:hover{background:#fff0f1;color:#8c2431!important}
+.ms-ai-host .dangerBtn{color:#fff;background:#b43543;border-color:#a52c3a;font-weight:600}
+.ms-ai-host .dangerBtn:hover{color:#fff;background:#942936;border-color:#7d1f2b}
+.ms-ai-host .iconBtn{background:transparent;border-color:transparent;color:#567278;padding:5px 6px;min-width:27px;min-height:27px;line-height:1}
+.ms-ai-host .iconBtn:hover{background:#e9f6f1;border-color:transparent;color:#0b6659}
+.ms-ai-host .textIcon{font:600 15px/1 Consolas,monospace;min-width:25px}
+.ms-ai-host .scopeBadge{padding:2px 7px;border-radius:20px;background:#e9f5f1;color:#176452;font-size:10.5px;font-weight:600;white-space:nowrap}
+
+/* 输入区 */
+.ms-ai-host .composerWrap{flex:none;padding:8px 11px 6px;border-top:1px solid var(--ai-line);background:linear-gradient(180deg,#f8fbfa,#ffffff);position:relative;z-index:5}
+.ms-ai-host .composerArea{display:grid;gap:5px;min-width:0}
+.ms-ai-host .contextStrip{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:11px;min-width:0}
+.ms-ai-host .contextVersion{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:5px;background:#e8f3ef;color:#28625d;font-weight:600}
+.ms-ai-host .scopeToggle{display:inline-flex!important;align-items:center;gap:4px;padding:2px 6px!important;border:1px solid #cfe1dd!important;border-radius:6px!important;background:#fff!important;color:#3d6065!important;font-size:11px!important;min-height:24px}
+.ms-ai-host .scopeToggle:hover{background:#eff9f5!important;color:#0c6559!important}
+.ms-ai-host .scopeToggle.wide{background:#fff7e9!important;border-color:#ecd7b6!important;color:#805515!important}
+.ms-ai-host .unsavedTag{color:#9a5711;font-size:10.5px}
+.ms-ai-host .contextChips{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
+.ms-ai-host .ctxChip{display:inline-flex;align-items:center;gap:3px;max-width:100%;padding:2px 5px 2px 6px;border:1px solid #cce1db;border-radius:20px;background:#f1faf6;color:#1d5c54;font-size:11px;line-height:1.4}
+.ms-ai-host .ctxChip>span{overflow:hidden;text-overflow:ellipsis}
+.ms-ai-host .ctxChip button{padding:0 2px;border:0;background:transparent;color:#668d88;font-size:14px;line-height:1;min-width:13px;font-weight:400}
+.ms-ai-host .ctxChip button:hover{color:#a3333d;background:transparent}
+.ms-ai-host .skillChip{border-color:#d7deef;background:#f5f6fc;color:#405790}
+.ms-ai-host .ctxChip+.ctxChip{margin-left:0}
+.ms-ai-host .attachmentTray{display:flex;flex-wrap:wrap;gap:4px}
+.ms-ai-host .attachmentChip{max-width:100%;font-size:11px}
+.ms-ai-host .attachmentChip summary{display:flex;align-items:center;gap:4px;padding:3px 6px;color:#315d62;max-width:100%}
+.ms-ai-host .attachmentChip summary span{max-width:170px}
+.ms-ai-host .attachmentChip summary small{font-size:10px}
+.ms-ai-host .attachmentChip summary button{border:0;background:transparent;padding:0 2px;color:#779194;font-size:14px;line-height:1;min-width:13px}
+.ms-ai-host .attachmentChip summary button:hover{color:#a3333d;background:transparent}
+.ms-ai-host .attachmentChip[open]{width:100%}
+.ms-ai-host .composer{display:flex;flex-direction:column;gap:1px;max-height:none;min-width:0;margin:0;padding:7px 9px 7px;border:1px solid #c7dbd5;border-radius:15px;background:#fff;box-shadow:0 3px 14px #164b3d10,0 1px 3px #164b3d0a;position:relative;overflow:visible}
+.ms-ai-host .composer:focus-within{border-color:#72b9a8;box-shadow:0 0 0 3px #1687741a,0 3px 14px #164b3d12}
+.ms-ai-host .composerTop{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
+.ms-ai-host .miniSelect,.ms-ai-host .miniModel{display:inline-flex;min-width:0}
+.ms-ai-host .miniSelect select,.ms-ai-host .miniModel select{height:25px;padding:1px 17px 1px 6px;border:1px solid #dce8e4;border-radius:6px;background-color:#f8fbfa;font-size:11px;font-weight:600;color:#245a56;max-width:138px}
+.ms-ai-host .miniModel select{max-width:125px;font-weight:500}
+.ms-ai-host .miniModelInput{height:25px;width:100px;flex:1 1 85px;padding:1px 6px;border:1px solid #dce8e4;border-radius:6px;background:#f8fbfa;font:11px Consolas,monospace!important;color:#3c5d61}
+.ms-ai-host .composerTop .iconBtn{margin-left:auto;min-height:24px;min-width:24px;padding:3px}
+.ms-ai-host .composerInput{display:block;width:100%;min-height:42px;max-height:170px;margin:0;padding:7px 3px 5px;border:0!important;border-radius:0;background:transparent!important;box-shadow:none!important;resize:none;font:13.2px/1.65 "Segoe UI","Microsoft YaHei",sans-serif!important;color:#1b333a;outline:none!important;overflow-y:auto}
+.ms-ai-host .composerInput::placeholder{color:#8fa3a5}
+.ms-ai-host .composerBottom{display:flex;align-items:center;flex-wrap:wrap;gap:2px 3px;min-width:0}
+.ms-ai-host .composerBottom .iconBtn{min-width:25px;min-height:26px;padding:3px}
+.ms-ai-host .sendRange{display:flex;align-items:center;gap:3px;flex:1 1 100px;min-width:0;padding:0 2px;color:#83999b;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ms-ai-host .sendRange .ms-icon{color:#5e9b8d}
+.ms-ai-host .sendBtn,.ms-ai-host .stopBtn{flex:none;min-height:29px;padding:4px 10px!important;font-size:11.5px!important;border-radius:8px!important}
+.ms-ai-host .stopBtn{background:#fff2f2;border:1px solid #e8bfc4;color:#9e2d3c}
+.ms-ai-host .stopBtn:hover{background:#ffe5e7;color:#892331;border-color:#db9fa7}
+.ms-ai-host .composerFoot{display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap;padding:0 3px;color:#8ca0a3;font-size:10px;line-height:1.4}
+.ms-ai-host .composerServiceInfo{display:block;color:#7e9699;font-size:10.5px;margin-top:3px;padding:0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ms-ai-host .composerError{display:flex;align-items:flex-start;gap:5px;padding:6px 8px;margin-top:2px;border:1px solid #efc7cd;border-radius:8px;background:#fff4f5;color:#9d3440;font-size:11.5px;line-height:1.55}
+.ms-ai-host .composerError button{margin-left:auto;flex:none}
+.ms-ai-host .suggestions{position:absolute;left:0;right:0;bottom:calc(100% + 6px);z-index:25;max-height:280px;overflow:auto;border:1px solid #c9ded8;border-radius:12px;background:#fff;box-shadow:0 12px 35px #12372e2e,0 2px 6px #12372e14;padding:5px}
+.ms-ai-host .suggestionsHead{display:flex;justify-content:space-between;gap:8px;padding:4px 7px 6px;color:#668187;font-size:10.5px;font-weight:600}
+.ms-ai-host .suggestionsHead span{font-weight:400;color:#97a8aa}
+.ms-ai-host .suggestionItem{display:flex;align-items:center;justify-content:flex-start;gap:7px;width:100%;padding:6px 7px!important;border:0!important;border-radius:8px!important;background:transparent!important;text-align:left;white-space:normal!important;font-weight:400!important}
+.ms-ai-host .suggestionItem:hover,.ms-ai-host .suggestionItem.active{background:#e9f6f1!important}
+.ms-ai-host .suggestionGlyph{display:grid;place-items:center;width:25px;height:25px;flex:none;border-radius:7px;background:#e6f4ef;color:#11705f}
+.ms-ai-host .suggestionItem>span:nth-child(2){display:grid;gap:1px;min-width:0;flex:1;white-space:normal}
+.ms-ai-host .suggestionItem b{font-size:12px;color:#1d4746;overflow-wrap:anywhere}
+.ms-ai-host .suggestionItem small{font-size:10.5px;line-height:1.45;color:#718a8e;white-space:normal;overflow-wrap:anywhere}
+.ms-ai-host .triggerBadge{display:inline-flex;align-items:center;flex:none;padding:1px 6px;border-radius:20px;font-size:10px;font-weight:600;background:#eaf5f1;color:#2a6b5f;white-space:nowrap}
+.ms-ai-host .triggerBadge.trigger-always{background:#e3f4ec;color:#14664d}.ms-ai-host .triggerBadge.trigger-auto{background:#edf2fb;color:#345b96}.ms-ai-host .triggerBadge.trigger-manual{background:#f3f1f9;color:#66538e}.ms-ai-host .triggerBadge.trigger-disabled{background:#f2f3f3;color:#7c8b8e}
+.ms-ai-host .newBelow{position:absolute;left:50%;bottom:9px;transform:translateX(-50%);z-index:4;border-radius:20px;padding:4px 10px!important;font-size:11px!important;background:#fff;border-color:#c4dbd5;box-shadow:0 3px 12px #173b3222;color:#2b625e}
+
+/* 应用结果、提示 */
+.ms-ai-host .applyBanner{display:flex;align-items:flex-start;flex-wrap:wrap;gap:7px 9px;flex:none;padding:9px 11px;border-bottom:1px solid #bfe0d3;background:linear-gradient(90deg,#e6f8ee,#f4fcf8);color:#154b40}
+.ms-ai-host .applyBanner.undone{border-bottom-color:#d0dfe6;background:linear-gradient(90deg,#eef5fb,#f8fbfd);color:#28495d}
+.ms-ai-host .applyBannerIcon{display:grid;place-items:center;width:27px;height:27px;border-radius:8px;background:#0c846e;color:#fff;flex:none}
+.ms-ai-host .applyBanner.undone .applyBannerIcon{background:#49738a}
+.ms-ai-host .applyBannerText{display:grid;gap:2px;flex:1 1 150px;min-width:0}
+.ms-ai-host .applyBannerText strong{font-size:12.5px;line-height:1.45}.ms-ai-host .applyBannerText small{color:#4e746c;font-size:11px;line-height:1.5}
+.ms-ai-host .applyBannerActions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;flex-basis:100%}
+.ms-ai-host .applyBannerActions button{font-size:11px!important;padding:4px 8px!important;min-height:27px}
+.ms-ai-host .flash{display:flex;align-items:flex-start;gap:6px;flex:none;padding:7px 11px;border-bottom:1px solid #cae3d5;background:#eef9f2;color:#265e48;font-size:11.5px;line-height:1.55}
+.ms-ai-host .errorBanner{display:flex;align-items:flex-start;gap:8px;flex:none;padding:9px 11px;border-bottom:1px solid #efc6cc;background:#fff3f4;color:#922c3a;font-size:12px}
+.ms-ai-host .errorBanner>div{flex:1;min-width:0}.ms-ai-host .errorBanner strong{display:block;font-size:12.5px;color:#83222e}.ms-ai-host .errorBanner p{margin-top:2px;line-height:1.6;overflow-wrap:anywhere}
+.ms-ai-host .errorActions{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+.ms-ai-host .inlineNotice{margin:8px 12px 0;flex:none}
+.ms-ai-host .proposalBinding{display:flex;align-items:center;gap:5px;padding:4px 7px;border-radius:6px;background:#e8f5f0;color:#235a49;font-size:11px;min-width:0}
+.ms-ai-host .proposalBinding svg{flex:none}
+.ms-ai-host .changeHistory{display:grid;gap:8px;padding:10px 0}
+.ms-ai-host .changeHistoryItem{display:grid;gap:4px;padding:10px;border:1px solid var(--ai-line);border-radius:8px;overflow-wrap:anywhere}
+.ms-ai-host .changeHistoryItem small{color:var(--ai-muted)}
+.ms-ai-host .changeHistoryActions{display:flex;flex-wrap:wrap;gap:5px}
+
+/* 设置 */
+.ms-ai-host .settingsView{flex:1;min-height:0;display:flex;flex-direction:column}
+.ms-ai-host .settingsTabs{display:flex;gap:3px;flex:none;padding:8px 12px 0;background:#f7faf9;border-bottom:1px solid var(--ai-line)}
+.ms-ai-host .settingsTabs button{flex:1;border-radius:9px 9px 0 0;border:1px solid transparent;border-bottom:0;background:transparent;color:#5a757a;padding:8px 6px;font-size:12px;justify-content:center;min-height:35px}
+.ms-ai-host .settingsTabs button.active{background:#fff;color:#0d6559;border-color:#d7e6e2;font-weight:650;box-shadow:0 -2px 6px #1a4a3b08}
+.ms-ai-host .settingsScroll{flex:1;min-height:0;overflow-y:auto;padding:12px;background:#fff;scrollbar-width:thin;scrollbar-color:#cbded9 transparent}
+.ms-ai-host .settingsPane,.ms-ai-host .skillsPane{display:grid;gap:11px;min-width:0}
+.ms-ai-host .settingsIntro{display:grid;gap:3px}
+.ms-ai-host .settingsIntro strong{font-size:15px;color:#163a3c;letter-spacing:.1px}
+.ms-ai-host .settingsIntro small{font-size:11.8px;line-height:1.65}
+.ms-ai-host .settingsForm,.ms-ai-host .createSkillBox{display:grid;gap:9px;padding:11px;border:1px solid #d9e8e3;border-radius:12px;background:#fbfdfc;min-width:0}
+.ms-ai-host .formHeading{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.ms-ai-host .formHeading>div{display:grid;gap:2px}.ms-ai-host .formHeading strong{font-size:13px;color:#173c3e}.ms-ai-host .formHeading small{font-size:11px}
+.ms-ai-host .settingsForm label input,.ms-ai-host .settingsForm label select,.ms-ai-host .settingsForm label textarea,.ms-ai-host .createSkillBox textarea,.ms-ai-host .createSkillBox input,.ms-ai-host .createSkillBox select,.ms-ai-host .skillsPane label input,.ms-ai-host .skillsPane label select{width:100%;font-size:12px}
+.ms-ai-host .formRow2{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;align-items:end}
+.ms-ai-host .formRow2 label{min-width:0}
+.ms-ai-host .checkLabel{display:flex!important;flex-direction:row;align-items:flex-start!important;justify-content:flex-start;gap:6px!important;white-space:normal;line-height:1.5;font-size:12px!important}
+.ms-ai-host .checkLabel input{width:14px!important;height:14px;padding:0;margin-top:2px;flex:none;accent-color:#0b7b6b}
+.ms-ai-host .advancedBox{border:1px solid #e0ebe8;border-radius:9px;padding:0 9px;background:#f7faf9}
+.ms-ai-host .advancedBox>summary{padding:8px 0;color:#476567;font-weight:500;font-size:12px}
+.ms-ai-host .advancedBox[open]{padding-bottom:9px}
+.ms-ai-host .advancedBox .formRow2{margin-bottom:8px}
+.ms-ai-host .advancedBox>label{margin-top:5px}
+.ms-ai-host .codeInput{font:11.5px/1.55 Consolas,"Cascadia Mono",monospace!important;white-space:pre;resize:vertical;tab-size:2;background:#f8fbfa!important}
+.ms-ai-host .formActions{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.ms-ai-host .formActions button{font-size:11.5px;min-height:30px;padding:5px 9px}
+.ms-ai-host textarea.codeInput{white-space:pre;overflow:auto}
+.ms-ai-host .formMessage{display:flex;align-items:flex-start;justify-content:space-between;gap:7px;padding:7px 9px;border:1px solid #d5e5e2;border-radius:8px;font-size:11.5px;line-height:1.6;background:#f3f9f7;color:#405f66}
+.ms-ai-host .formMessage.error{border-color:#efcbd0;background:#fff4f5;color:#9d303c}
+.ms-ai-host .formMessage.ok{border-color:#c5e2d5;background:#f0faf4;color:#24644c}
+.ms-ai-host .formMessage.info{border-color:#d0e2eb;background:#f3f9fd;color:#3e6076}
+.ms-ai-host .formMessage button{flex:none}
+.ms-ai-host .providerChips{display:flex;gap:5px;flex-wrap:wrap}
+.ms-ai-host .providerChip{display:inline-grid!important;justify-items:start;gap:1px;padding:6px 9px!important;border:1px solid #d9e7e3!important;border-radius:9px!important;background:#fbfdfc!important;text-align:left;font-weight:500!important;min-width:86px;max-width:100%}
+.ms-ai-host .providerChip span{font-size:12px;color:#204b4c;font-weight:600}.ms-ai-host .providerChip small{font-size:10px;color:#6c878a}
+.ms-ai-host .providerChip.active{border-color:#7fc1b0!important;background:#ecf8f4!important;box-shadow:inset 0 0 0 1px #b6e0d4}
+.ms-ai-host .providerChip.addChip{display:inline-flex!important;align-items:center;justify-content:center;gap:4px;color:#27635d!important}
+.ms-ai-host .needCred{display:inline-block;padding:1px 5px;border-radius:20px;background:#fff0da;color:#8c550a;font-size:9.5px;font-style:normal}
+.ms-ai-host .capabilityBox{display:grid;gap:2px;border:1px solid #dceae6;border-radius:10px;background:#fff;padding:9px}
+.ms-ai-host .capabilityHead{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline;padding-bottom:4px}
+.ms-ai-host .capabilityHead strong{font-size:12px;color:#294f50}
+.ms-ai-host .capabilityRow{display:grid;grid-template-columns:1fr auto;gap:2px 6px;align-items:center;padding:4px 0;border-top:1px solid #edf4f2;font-size:11.5px}
+.ms-ai-host .capabilityRow>small{grid-column:1/-1;font-size:10.5px;line-height:1.5;color:#778f92}
+.ms-ai-host .capStatus{padding:1px 6px;border-radius:20px;font-size:10px;font-weight:600;background:#eef2f2;color:#65797c}
+.ms-ai-host .capStatus.pass{background:#e4f5eb;color:#17664b}.ms-ai-host .capStatus.unsupported{background:#fff0d9;color:#8b5409}.ms-ai-host .capStatus.failed{background:#fbe8ea;color:#9f2c3a}
+.ms-ai-host .capabilityNote{display:block;margin-top:4px;line-height:1.55;font-size:10.5px}
+.ms-ai-host .scopeNote{display:flex;align-items:flex-start;gap:6px;padding:8px 9px;border-radius:9px;background:#f1f7f5;color:#607a7e;font-size:11px;line-height:1.65}
+.ms-ai-host .scopeNote .ms-icon{color:#5d9a8b;margin-top:2px}
+
+/* Skills */
+.ms-ai-host .skillsToolbar{display:flex;align-items:flex-end;flex-wrap:wrap;gap:6px}
+.ms-ai-host .skillsToolbar label{flex:1 1 108px;min-width:105px;font-size:11px}
+.ms-ai-host .skillsToolbar select{padding:5px 6px;font-size:11.5px}
+.ms-ai-host .skillsToolbar button{font-size:11px;padding:5px 8px;min-height:31px}
+.ms-ai-host .importPreview{display:grid;gap:9px;padding:11px;border:1px solid #a7d5c6;border-radius:12px;background:#f6fcf9;min-width:0}
+.ms-ai-host .importHead{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.ms-ai-host .importHead>div{display:grid;gap:2px}.ms-ai-host .importHead strong{font-size:13px;color:#17483e}.ms-ai-host .importHead small{font-size:11px}
+.ms-ai-host .importItems{display:grid;gap:7px}
+.ms-ai-host .importItem{border:1px solid #d7e7e1;border-radius:9px;background:#fff;padding:8px;display:grid;gap:5px;min-width:0}
+.ms-ai-host .importItem.invalid{border-color:#edc7cc;background:#fff9f9}
+.ms-ai-host .importInclude{display:flex!important;align-items:flex-start!important;gap:7px!important;cursor:pointer}
+.ms-ai-host .importInclude input{width:14px!important;height:14px;margin-top:2px;flex:none;accent-color:#0b7b6b}
+.ms-ai-host .importInclude>div{display:grid;gap:2px;min-width:0}
+.ms-ai-host .importInclude strong{font-size:12.5px;color:#21494a;overflow-wrap:anywhere}.ms-ai-host .importInclude small{font-size:11px;line-height:1.55;overflow-wrap:anywhere}
+.ms-ai-host .digestLine{font:10px Consolas,monospace;color:#8aa0a1;overflow-wrap:anywhere}
+.ms-ai-host .previewError{display:flex;align-items:flex-start;gap:5px;padding:5px 7px;border-radius:6px;background:#fff0f2;color:#992b39;font-size:11px;line-height:1.55}
+.ms-ai-host .previewWarning{padding:4px 7px;border-radius:6px;background:#fff7ea;color:#83520d;font-size:11px;line-height:1.55}
+.ms-ai-host .conflictRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:#586f72}
+.ms-ai-host .conflictRow select{flex:1;min-width:135px;padding:4px 6px;font-size:11px}
+.ms-ai-host .importFiles{font-size:11px;border-top:1px dashed #d8e6e2;padding-top:6px}
+.ms-ai-host .importFiles>summary{padding:3px 0;color:#3f6667}
+.ms-ai-host .fileSnippets{display:grid;gap:3px;padding:4px 0}
+.ms-ai-host .fileSnippets>div{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:10.5px}.ms-ai-host .fileSnippets code{overflow-wrap:anywhere;color:#315a58}
+.ms-ai-host .skillPreviewText{max-height:180px;overflow:auto;white-space:pre-wrap;margin:5px 0 0;padding:8px;border:1px solid #ddeae6;border-radius:7px;background:#f7faf9;font-size:11px;line-height:1.6;color:#38555b}
+.ms-ai-host .importRow{display:grid;gap:2px;padding:6px 8px;border:1px solid #dbe9e4;border-radius:7px;background:#ffffffb8;font-size:12px}.ms-ai-host .importRow.skipped{background:#f8faf9}.ms-ai-host .importRow small{font-size:11px;line-height:1.5}
+.ms-ai-host .createSkillBox{background:#f9fcfb}
+.ms-ai-host .effectiveBox{display:grid;gap:5px;border:1px solid #d7e7e2;border-radius:11px;padding:9px;background:#fafdfc;min-width:0}
+.ms-ai-host .sectionHead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-start}
+.ms-ai-host .sectionHead h4{font-size:12.5px;color:#1d4547;margin:0}
+.ms-ai-host .sectionHead small{font-size:10.5px}
+.ms-ai-host .sectionHead select{margin-left:auto;max-width:130px;font-size:10.5px;padding:3px 5px;height:25px}
+.ms-ai-host .effectiveRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 6px;align-items:center;padding:7px 0;border-top:1px solid #e4efec}
+.ms-ai-host .effectiveName{display:grid!important;justify-items:start;gap:1px;text-align:left;padding:0!important;border:0!important;background:transparent!important;min-width:0;white-space:normal!important;font-weight:400!important}
+.ms-ai-host .effectiveName:hover{background:transparent!important}.ms-ai-host .effectiveName b{font-size:12px;color:#1a5050;overflow-wrap:anywhere}.ms-ai-host .effectiveName small{font-size:10.5px;line-height:1.45;overflow-wrap:anywhere;color:#6d888a}
+.ms-ai-host .effectiveRow>select{font-size:10.5px;padding:3px 4px;height:26px;max-width:112px}
+.ms-ai-host .effectiveRow .triggerBadge{grid-column:1;grid-row:2;justify-self:start}
+.ms-ai-host .lockHint{grid-column:2;grid-row:2;font-size:9.5px;color:#95600e;text-align:right}
+.ms-ai-host .disabledList,.ms-ai-host .warningList{font-size:11px;line-height:1.65;color:#657f82}
+.ms-ai-host .disabledList>div{display:flex;gap:5px;align-items:center;flex-wrap:wrap;padding:4px 0;border-top:1px dashed #e1ece9}
+.ms-ai-host .skillList{display:grid;gap:4px}
+.ms-ai-host .skillRow{display:flex!important;align-items:center;justify-content:flex-start;gap:7px;width:100%;text-align:left;white-space:normal!important;padding:7px 8px!important;border:1px solid #e0ece9!important;border-radius:9px!important;background:#fff!important;font-weight:400!important;min-width:0}
+.ms-ai-host .skillRow:hover,.ms-ai-host .skillRow.active{border-color:#aad5c8!important;background:#f1faf6!important}
+.ms-ai-host .skillGlyph{display:grid;place-items:center;width:27px;height:27px;flex:none;border-radius:8px;background:#eaf5f1;color:#247164}
+.ms-ai-host .skillRowText{display:grid;gap:1px;min-width:0;flex:1;text-align:left}
+.ms-ai-host .skillRowText b{font-size:12px;color:#1d494a;overflow-wrap:anywhere}.ms-ai-host .skillRowText small{font-size:10.5px;line-height:1.45;overflow-wrap:anywhere}
+.ms-ai-host .warnDot{color:#a36918;flex:none}
+.ms-ai-host .skillDetail{display:grid;gap:8px;border:1px solid #cfe2dc;border-radius:12px;padding:10px;background:#fbfdfc;min-width:0}
+.ms-ai-host .detailHead{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.ms-ai-host .detailHead>div{display:grid;gap:2px;min-width:0}.ms-ai-host .detailHead strong{font-size:13px;color:#173e40;overflow-wrap:anywhere}.ms-ai-host .detailHead small{font-size:10.5px;line-height:1.5;overflow-wrap:anywhere}
+.ms-ai-host .skillDescription{font-size:12px;line-height:1.65;color:#466267}
+.ms-ai-host .warningList{display:grid;gap:4px}
+.ms-ai-host .warningList>div{display:flex;align-items:flex-start;gap:5px;padding:5px 7px;border-radius:7px;background:#fff7e9;color:#85520c;line-height:1.55}
+.ms-ai-host .skillDetailActions{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.ms-ai-host .skillDetailActions button{font-size:11px;padding:4px 7px;min-height:28px}
+.ms-ai-host .readonlyHint{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#5d797c;padding:3px 4px}
+.ms-ai-host .newPathRow{display:flex;gap:5px;flex-wrap:wrap}
+.ms-ai-host .newPathRow input{flex:1;min-width:150px;font-size:11.5px;padding:5px 7px}
+.ms-ai-host .copyRow{display:flex;align-items:flex-end;flex-wrap:wrap;gap:5px}
+.ms-ai-host .copyRow label{display:flex;align-items:center;gap:4px;font-size:11px}
+.ms-ai-host .copyRow select{font-size:11px;padding:4px 6px;max-width:118px}
+.ms-ai-host .copyRow button{font-size:11px;padding:4px 7px;min-height:28px}
+.ms-ai-host .copyRow small{flex-basis:100%;font-size:10.5px;line-height:1.5}
+.ms-ai-host .bindingInline{display:grid;gap:4px}
+.ms-ai-host .bindingInline>div{display:flex;flex-wrap:wrap;gap:3px}
+.ms-ai-host .tinySeg{border-radius:20px!important;padding:3px 7px!important;font-size:10.5px!important;min-height:24px;border-color:#d5e5e1!important;background:#fff!important;color:#557276!important}
+.ms-ai-host .tinySeg.active{background:#e5f5ef!important;color:#0e6659!important;border-color:#99cdbf!important;font-weight:650!important}
+.ms-ai-host .skillEditor{display:grid;gap:5px;min-width:0;border-top:1px solid #e0ece9;padding-top:7px}
+.ms-ai-host .fileTree{display:flex;flex-wrap:wrap;gap:3px}
+.ms-ai-host .fileTree button{font-size:10.5px;padding:3px 6px!important;min-height:25px;border-radius:6px!important;max-width:100%;justify-content:flex-start;background:#fff!important;border-color:#deebe7!important;color:#426469!important;font-weight:400!important}
+.ms-ai-host .fileTree button.active{background:#e5f5ef!important;border-color:#a5d2c5!important;color:#0b665a!important;font-weight:600!important}
+.ms-ai-host .fileTree button.script{color:#8b5b18!important;border-style:dashed!important}
+.ms-ai-host .fileTree button small{font-size:9.5px;color:inherit;opacity:.68}
+.ms-ai-host .fileToolbar{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap;font-size:10.5px;color:#738c8e}
+.ms-ai-host .fileToolbar code{font-size:10.5px;color:#29605b;overflow-wrap:anywhere}
+.ms-ai-host .skillMarkdown{max-height:360px;overflow:auto;padding:10px 11px;border:1px solid #d9e8e3;border-radius:9px;background:#fff}
+.ms-ai-host .skillEditorArea{width:100%;min-height:270px;max-height:480px;padding:10px;border:1px solid #b5d6cc;border-radius:9px;font-size:11.5px!important;line-height:1.6!important;white-space:pre!important;word-break:normal;overflow:auto;background:#f8fbfa!important}
+
+/* 历史 */
+.ms-ai-host .historyView{flex:1;min-height:0;display:flex;flex-direction:column;padding:12px;overflow:hidden}
+.ms-ai-host .subHeader{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;margin-bottom:10px}
+.ms-ai-host .subHeader>div{display:grid;gap:2px}.ms-ai-host .subHeader strong{font-size:15px;color:#173c3e}.ms-ai-host .subHeader small{font-size:11px;line-height:1.5}
+.ms-ai-host .subHeader button{font-size:11.5px;min-height:30px;padding:5px 9px}
+.ms-ai-host .threadList{flex:1;min-height:0;overflow-y:auto;display:grid;gap:6px;align-content:start;padding-right:2px}
+.ms-ai-host .threadItem{display:flex;align-items:center;gap:2px;border:1px solid #dae9e4;border-radius:11px;background:#fff;padding:3px 4px 3px 3px;min-width:0}
+.ms-ai-host .threadItem.active{border-color:#8fc8b9;background:#f3fbf7;box-shadow:inset 3px 0 #0b816e}
+.ms-ai-host .threadOpen{display:flex!important;align-items:center;justify-content:flex-start;gap:8px;flex:1;min-width:0;border:0!important;background:transparent!important;text-align:left;padding:6px 5px!important;white-space:normal!important;font-weight:400!important;border-radius:8px!important}
+.ms-ai-host .threadOpen:hover{background:#eef8f4!important}
+.ms-ai-host .threadGlyph{display:grid;place-items:center;flex:none;width:27px;height:27px;border-radius:8px;background:#e7f3ef;color:#2b7568}
+.ms-ai-host .threadText{display:grid;gap:1px;min-width:0;flex:1;text-align:left}
+.ms-ai-host .threadText b{font-size:12.5px;color:#1e4447;max-width:100%}.ms-ai-host .threadText small{font-size:10.5px;line-height:1.45;overflow-wrap:anywhere}
+.ms-ai-host .threadItem>.iconBtn{flex:none;min-width:25px;min-height:25px;padding:3px;color:#779093}
+.ms-ai-host .historyFoot{display:flex;align-items:flex-start;gap:6px;flex:none;margin-top:10px;padding:8px 9px;border-radius:9px;background:#f1f7f5;color:#667f83;font-size:11px;line-height:1.65}
+.ms-ai-host .historyFoot .ms-icon{flex:none;margin-top:2px;color:#61998c}
+
+/* 弹层与只读预览（均位于面板根节点内） */
+.ms-ai-host .ms-modalBackdrop,.ms-ai-host .previewOverlay{position:absolute;inset:0;z-index:40}
+.ms-ai-host .ms-modalBackdrop{display:flex;align-items:center;justify-content:center;padding:14px;background:#0d272d72;backdrop-filter:blur(2px);overflow:auto}
+.ms-ai-host .ms-modal{width:min(100%,410px);max-height:calc(100% - 12px);overflow:auto;background:#fff;border:1px solid #c8dfd8;border-radius:16px;box-shadow:0 22px 60px #082c2557;padding:0}
+.ms-ai-host .ms-modal.smallModal{padding:14px 15px;display:grid;gap:11px}
+.ms-ai-host .modalHead{display:flex;align-items:center;gap:9px}
+.ms-ai-host .modalHead>div:last-child{min-width:0}
+.ms-ai-host .modalHead h3{font-size:14px;color:#153c3d;line-height:1.45}
+.ms-ai-host .modalHead small{display:block;margin-top:2px;font-size:11px}
+.ms-ai-host .modalIcon{display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:10px;background:#e6f5ef;color:#0a7a69}
+.ms-ai-host .modalIcon.danger{background:#fcebec;color:#a12e3b}
+.ms-ai-host .sendConfirm{padding:15px;display:grid;gap:11px}
+.ms-ai-host .sendConfirmBody{display:grid;gap:9px;min-width:0}
+.ms-ai-host .sendConfirm dl{display:grid;gap:0;margin:0;border:1px solid #dceae6;border-radius:10px;overflow:hidden}
+.ms-ai-host .sendConfirm dl>div{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px;padding:7px 9px;border-top:1px solid #e6efed;font-size:11.5px}
+.ms-ai-host .sendConfirm dl>div:first-child{border-top:0}
+.ms-ai-host .sendConfirm dt{color:#748b8e}.ms-ai-host .sendConfirm dd{margin:0;color:#284b50;overflow-wrap:anywhere}
+.ms-ai-host .sendConfirm dd small{display:block;font-size:10.5px;color:#708a8d;margin-top:1px}
+.ms-ai-host .modalActions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:6px}
+.ms-ai-host .modalActions button{font-size:12px;padding:6px 11px;min-height:32px}
+.ms-ai-host .smallModal label{font-size:12px}
+.ms-ai-host .smallModal label input{margin-top:3px}
+.ms-ai-host .confirmText{font-size:12px;line-height:1.7;color:#4e686e}
+.ms-ai-host .previewOverlay{z-index:35;display:flex;flex-direction:column;background:#f4f8f7;border:0}
+.ms-ai-host .previewTop{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex:none;padding:10px 12px;border-bottom:1px solid #d3e4df;background:#fff}
+.ms-ai-host .previewTop>div{display:grid;gap:2px;min-width:0}.ms-ai-host .previewTop strong{font-size:13.5px;color:#153d40}.ms-ai-host .previewTop small{font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+.ms-ai-host .previewTop button{flex:none;font-size:11px;padding:4px 7px;border-color:#cfe1dc!important}
+.ms-ai-host .previewReadonly{display:flex;align-items:flex-start;gap:5px;flex:none;padding:6px 12px;background:#eaf6f2;border-bottom:1px solid #cbe1da;color:#34635d;font-size:10.8px;line-height:1.55}
+.ms-ai-host .previewTabs{display:flex;gap:3px;flex:none;overflow-x:auto;padding:7px 10px;background:#fff;border-bottom:1px solid #d3e4df;scrollbar-width:none}
+.ms-ai-host .previewTabs button{flex:none;padding:4px 8px!important;border:1px solid transparent!important;border-radius:20px!important;background:transparent!important;color:#57767a!important;font-size:11px!important;min-height:25px;font-weight:500!important}
+.ms-ai-host .previewTabs button.active{background:#e5f5ef!important;border-color:#b5dacf!important;color:#0b6659!important;font-weight:650!important}
+.ms-ai-host .previewBody{flex:1;min-height:0;overflow-y:auto;padding:11px 12px 22px;display:grid;gap:11px;align-content:start;scrollbar-width:thin;scrollbar-color:#c9dcd7 transparent}
+.ms-ai-host .previewSection{display:grid;gap:6px;min-width:0}
+.ms-ai-host .previewSection h4{font-size:12.5px;color:#1f494a}
+.ms-ai-host .previewHint{font-size:11px;line-height:1.6;color:#6c8689}
+.ms-ai-host .diagramControls,.ms-ai-host .diagramTypes{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.ms-ai-host .diagramControls{justify-content:space-between;margin-bottom:6px}
+.ms-ai-host .diagramTypes button[aria-pressed="true"]{background:#e4f4ef;color:#10533e;border-color:#90bdae}
+.ms-ai-host .diagramLocate{margin:6px 0;font-size:11px}
+.ms-ai-host .diagramLocate label{display:flex;align-items:center;gap:6px}
+.ms-ai-host .diagramLocate select{min-width:0;max-width:75%;font-size:inherit}
+.ms-ai-host .previewGraphScroll{overflow:auto;max-height:338px;border:1px solid var(--ai-line);border-radius:8px;background-color:#f5f9fa;background-image:radial-gradient(#ccd9de 1px,transparent 1px);background-size:14px 14px}
+.ms-ai-host .previewGraphBounds{position:relative;overflow:hidden}
+.ms-ai-host .previewDiagram{position:absolute;transform-origin:top left}
+.ms-ai-host .previewDiagram .diagramNode{position:absolute;box-sizing:border-box;width:192px;max-height:194px;overflow:hidden;background:white}
+.ms-ai-host .previewDiagram .previewFields{max-height:145px;overflow:auto}
+.ms-ai-host .previewWires{position:absolute;inset:0}
+.ms-ai-host .previewWires>path{fill:none;stroke:#557480;stroke-width:2}
+.ms-ai-host .previewWires .wireReference{stroke-dasharray:6 4}
+.ms-ai-host .previewWires .wireRemoved{stroke:#ad3941;stroke-dasharray:3 4}
+.ms-ai-host .diagramLegend{display:flex;align-items:center;gap:4px;margin:5px 0}
+.ms-ai-host .previewModel{border:1px solid #ccdfd9;border-radius:10px;background:#fff;overflow:hidden;box-shadow:0 2px 7px #143e310a;min-width:0}
+.ms-ai-host .previewModel.add{border-color:#9fd3b9;box-shadow:inset 0 0 0 1px #cbebd9}.ms-ai-host .previewModel.remove{border-color:#e2b9bf;background:#fffafa}.ms-ai-host .previewModel.change{border-color:#e5cfa6}
+.ms-ai-host .previewModel.focused{outline:2px solid #16a088;outline-offset:1px;box-shadow:0 0 0 5px #16a0881c}
+.ms-ai-host .previewModel>header{display:flex;align-items:center;gap:7px;padding:7px 8px;background:#f1faf6;border-bottom:1px solid #dceae5}
+.ms-ai-host .previewModel.remove>header{background:#fff1f2;border-bottom-color:#f0d3d7}.ms-ai-host .previewModel.change>header{background:#fff9ee;border-bottom-color:#efe2c8}
+.ms-ai-host .previewMark{display:grid;place-items:center;width:21px;height:21px;border-radius:6px;flex:none;background:#dff3e9;color:#116649;font:700 13px/1 Consolas,monospace}
+.ms-ai-host .previewModel.remove .previewMark{background:#f8dfe2;color:#a42d3a}.ms-ai-host .previewModel.change .previewMark{background:#fcebcd;color:#8d5709}
+.ms-ai-host .previewModel>header>div{display:grid;gap:1px;flex:1;min-width:0}.ms-ai-host .previewModel>header strong{font-size:12px;color:#1d4446;overflow-wrap:anywhere}.ms-ai-host .previewModel>header small{font-size:10px;line-height:1.4;overflow-wrap:anywhere}
+.ms-ai-host .previewFields{padding:3px 0;max-height:260px;overflow:auto}
+.ms-ai-host .previewField{display:grid;grid-template-columns:16px minmax(0,1.1fr) minmax(0,1fr);gap:4px;align-items:center;padding:3px 8px;font-size:10.8px;line-height:1.5}
+.ms-ai-host .previewField+.previewField{border-top:1px solid #f0f5f4}
+.ms-ai-host .previewField code{font-size:10.5px;color:#26484b;overflow-wrap:anywhere}
+.ms-ai-host .previewField small{font-size:10px;overflow-wrap:anywhere;text-align:right;color:#718b8d}
+.ms-ai-host .fieldMark{display:inline-grid;place-items:center;width:14px;height:14px;border-radius:3px;font:700 10px/1 Consolas,monospace;background:transparent;color:#7e9496}
+.ms-ai-host .previewField.add .fieldMark{background:#dff3e8;color:#12654b}.ms-ai-host .previewField.change .fieldMark{background:#fcebcd;color:#8b5607}.ms-ai-host .previewField.remove .fieldMark{background:#f8dfe2;color:#a22d3b}
+.ms-ai-host .previewField.add{background:#f5fcf8}.ms-ai-host .previewField.change{background:#fffbf2}.ms-ai-host .previewField.remove{background:#fff6f6}
+.ms-ai-host .previewChanges{display:grid;gap:5px}
+.ms-ai-host .previewChange{border:1px solid #d9e8e3;border-radius:9px;background:#fff;overflow:hidden;min-width:0}
+.ms-ai-host .previewChange>summary{display:flex;align-items:center;gap:5px;min-width:0;padding:7px 8px;font-size:11.5px;color:#34575b}
+.ms-ai-host .previewChange>summary .clip{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.ms-ai-host .previewChange>summary b{font-weight:650}
+.ms-ai-host .categoryChip{flex:none;padding:1px 5px;border:1px solid #d8e6e3;border-radius:4px;background:#f5faf8;color:#57777a;font-size:10px;white-space:nowrap}
+.ms-ai-host .previewChange.remove>summary{background:#fff9f9}.ms-ai-host .previewChange.add>summary{background:#f8fdfa}.ms-ai-host .previewChange.change>summary{background:#fffcf5}
+.ms-ai-host .beforeAfter{display:grid;gap:6px;padding:8px;border-top:1px solid #e5efec;background:#f9fbfb}
+.ms-ai-host .beforeAfter>div{min-width:0}
+.ms-ai-host .beforeAfter small{display:block;margin-bottom:2px;font-size:10px;color:#718a8d}
+.ms-ai-host .beforeAfter pre{margin:0;max-height:190px;overflow:auto;padding:6px 7px;border:1px solid #e0ebe8;border-radius:6px;background:#fff;font-size:10.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;color:#36545a}
+.ms-ai-host .beforeAfter>div:first-child pre{border-left:3px solid #d7a2aa}.ms-ai-host .beforeAfter>div:last-child pre{border-left:3px solid #83c6ae}
+.ms-ai-host .beforeAfter.afterOnly>div pre{border-left-color:#83c6ae}
+.ms-ai-host .lineDiff{border:1px solid #cfe0db;border-radius:9px;overflow:auto;background:#fcfffe;font:11px/1.6 Consolas,"Cascadia Mono",monospace;max-height:430px;padding:4px 0}
+.ms-ai-host .diffLine{display:flex;align-items:flex-start;gap:0;min-width:max-content;padding:0 7px 0 0;white-space:pre}
+.ms-ai-host .diffLine.add{background:#eaf9f0;color:#194e39}.ms-ai-host .diffLine.remove{background:#fff0f1;color:#7e2b35}
+.ms-ai-host .diffSign{display:inline-block;width:17px;flex:none;text-align:center;font-weight:700;color:currentColor;opacity:.8}
+.ms-ai-host .diffNo{display:inline-block;width:26px;flex:none;text-align:right;margin-right:6px;color:#94a6a4;font-size:10px;user-select:none}
+.ms-ai-host .diffLine code{font:inherit;white-space:pre;tab-size:2}
+
+@media (prefers-reduced-motion:reduce){.ms-ai-host *,.ms-ai-host *:before,.ms-ai-host *:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media (max-width:380px){.ms-ai-host .aiHeader{padding-left:9px;padding-right:9px}.ms-ai-host .aiBrand strong{font-size:13.5px}.ms-ai-host .threadViewport{padding-left:10px;padding-right:10px}.ms-ai-host .composerWrap{padding-left:8px;padding-right:8px}.ms-ai-host .quickPrompts button{padding:8px 9px}.ms-ai-host .settingsScroll{padding:9px}.ms-ai-host .formRow2{grid-template-columns:1fr}.ms-ai-host .miniModelInput{flex-basis:70px}}

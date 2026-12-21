@@ -75,7 +75,7 @@ function tree(){
  $('aside b').textContent=tables?'表目录':'模型目录'
  $('#query').placeholder=tables?'搜索表、模型或字段':'搜索模型或字段'
  $('#query').setAttribute('aria-label',$('#query').placeholder)
- if(tables)return tableTree()
+ if(tables){tableTree();window.ModelStudioNotifySelection?.();return}
  const q=$('#query').value.trim().toLowerCase()
  $('#count').textContent=db.models.length+' 个模型'
  $('#tree').innerHTML=domains.map((d,i)=>{
@@ -83,6 +83,7 @@ function tree(){
   return !ms.length&&q?'':'<details open><summary data-domain="'+i+'">'+esc(d)+'<small class="push">'+ms.length+'</small></summary>'+ms.map(m=>
    '<button data-go="'+m.id+'" class="'+((tab===3?highlight:current)===m.id?'active':'')+'" title="'+esc(m.name)+'"><span style="color:'+colors[i]+'">'+icon('cube')+'</span><span class="clip">'+esc(m.name)+'</span><small class="push">'+m.fields.length+'</small></button>').join('')+'</details>'
  }).join('')||'<p class="muted">没有匹配的模型或字段</p>'
+ window.ModelStudioNotifySelection?.()
 }
 const badge=m=>'<span class="badge" style="color:'+colors[m.domain]+'">'+icon('cube')+'</span>'
 function card(m){
@@ -90,7 +91,7 @@ function card(m){
  (m.fields.map(f=>'<div class="field" style="background:#'+fills[f.mark||0]+'"><span>'+esc(f.name)+'</span>'+(f.type.startsWith('@')?'<button data-go="'+f.type.slice(1)+'">'+esc(shownType(f))+'</button>':'<span>'+esc(shownType(f))+'</span>')+'</div>').join('')||'<div class="field muted">未定义字段</div>')+'</div></article>'
 }
 const jump=id=>'<button data-go="'+id+'">'+esc(by(id).name)+'</button>'
-function render(){
+function renderView(){
  if(frame){cancelAnimationFrame(frame);frame=null}
  gesture=null
  if(!canvasView())nodes=null
@@ -124,6 +125,7 @@ function render(){
  else if(canvasView())overview()
  else graph()
 }
+function render(){renderView();window.ModelStudioNotifySelection?.()}
 let width,height
 // 全局图坐标按版本保存，视口平移与缩放不改变模型坐标。
 let nodes,links,camera,gesture,highlight=null
@@ -482,6 +484,7 @@ function locate(id){
  const n=nodes.get(id),z=Math.min(1,view.clientWidth/(n.w+30),view.clientHeight/(n.h+30))
  camera={x:view.clientWidth/2-(n.x+n.w/2)*z,y:view.clientHeight/2-(n.y+n.h/2)*z,z}
  highlight=current=id;tree();transform();paintFocus()
+ window.ModelStudioNotifySelection?.()
 }
 function zoomAt(factor,x=view.clientWidth/2,y=view.clientHeight/2){
  const z=Math.max(.04,Math.min(2.5,camera.z*factor))
@@ -549,10 +552,20 @@ function finishMap(e){
 function toolbar(){
  foot.innerHTML=kinds.map((k,i)=>'<span class="legend"><i style="border-color:'+inks[i]+(i===1||i===3?';border-top-style:dashed':'')+'"></i>'+k+'</span>').join('')+'<span class="push"></span><button id="minus" aria-label="缩小">−</button><span id="scale"></span><button id="more" aria-label="放大">＋</button><button id="fit">适应画布</button>'
 }
+let aiObservedWidth=0,aiObservedHeight=0
 new ResizeObserver(()=>{
- if(!db||!db.models.length)return
- if(tab===0)graph()
- else if(canvasView()&&nodes?.size)fitAll()
+ const w=view.clientWidth,h=view.clientHeight
+ if(!db||!db.models.length){aiObservedWidth=w;aiObservedHeight=h;return}
+ if(tab===0){graph();aiObservedWidth=w;aiObservedHeight=h;return}
+ if(canvasView()&&nodes?.size){
+  if(camera&&aiObservedWidth>0&&aiObservedHeight>0&&(w!==aiObservedWidth||h!==aiObservedHeight)){
+   // 面板拖动只改变视口尺寸，保留用户当前缩放和画布中心的世界坐标。
+   const cx=(aiObservedWidth/2-camera.x)/camera.z,cy=(aiObservedHeight/2-camera.y)/camera.z
+   camera={x:w/2-cx*camera.z,y:h/2-cy*camera.z,z:camera.z}
+   transform()
+  }else if(!camera)fitAll()
+ }
+ aiObservedWidth=w;aiObservedHeight=h
 }).observe(view)
 function compactGraph(left,right){
  foot.style.display='none'
@@ -677,7 +690,7 @@ function showContext(e){
  const create=['新建模型','plus',()=>edit(undefined,{domain:domain===undefined?undefined:+domain,point})]
  const groups=[]
  if(model){
-  groups.push([
+ groups.push([
    ['编辑模型','edit',()=>edit(model)],
    ['复制模型','copy',()=>edit(model,{copy:true})],
    ['复制模型名称','copy',async()=>{
@@ -689,6 +702,14 @@ function showContext(e){
    ...(tab===0?[]:[['查看模型关系','graph',()=>openModelView(model.id,0)]]),
    ...(tab===3?[]:[['定位到全局画布','grid',()=>openModelView(model.id,3)]])
   ])
+  if(window.ModelStudioBridge){
+   groups.push([
+    ['添加到上下文','plus',()=>window.ModelStudioBridge.addContextModel(model.id)],
+    ['AI 解释','search',()=>window.ModelStudioBridge.prefillAI('explain',model.id)],
+    ['AI 修改','edit',()=>window.ModelStudioBridge.prefillAI('modify',model.id)],
+    ['AI 分析影响','graph',()=>window.ModelStudioBridge.prefillAI('impact',model.id)]
+   ])
+  }
  }
  if(table)groups.push([
   ['主键与索引','edit',()=>editKeys(table)],

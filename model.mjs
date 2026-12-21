@@ -355,4 +355,8 @@ function packageFromWorkbook(rows){
  return result
 }
 
-export {parse,validatePackage,projectTables,tableSnapshot,createSQL,packageFormat,workbookRecords,packageFromWorkbook}
+export {
+ parse,validatePackage,projectTables,tableSnapshot,createSQL,packageFormat,workbookRecords,packageFromWorkbook,
+ // AI 建模规则与编辑器共用同一份定义，浏览器打包时不引入任何 Node 依赖。
+ primitives,marks,eligible,indexError,validKeyName,sqlName,hub,relations
+}
