@@ -33,7 +33,7 @@ async function importOffline(page, selector, path, expectedName) {
 
 async function chooseIntent(page, input, prompt) {
   await input.fill(prompt)
-  await input.press('End')
+  await input.press('Control+End')
   await input.pressSequentially(' @Intent')
   await page.getByRole('listbox', { name: '选择引用模型' }).getByRole('option', { name: /^@.*\bIntent\b/ }).click()
   await page.waitForFunction(() => document.querySelector('.composerInput')?.value.endsWith('@Intent '))
@@ -97,6 +97,14 @@ try {
   await page.click('#aiToggle')
   await page.waitForSelector('.composer')
   await page.waitForFunction(() => document.querySelector('.modelTrigger')?.innerText.includes('fake-model'))
+  await page.waitForFunction(() => {
+    const view = document.querySelector('#view').getBoundingClientRect()
+    const frames = [...document.querySelectorAll('#map .domainFrame')]
+    return frames.length && frames.every(frame => {
+      const box = frame.getBoundingClientRect()
+      return box.left >= view.left && box.right <= view.right && box.top >= view.top && box.bottom <= view.bottom
+    })
+  })
   result.stages.panelOpened = true
 
   log('在设置 → Skills 管理中通过 ZIP 预检并安装技能')

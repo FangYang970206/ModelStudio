@@ -7,6 +7,44 @@ import { join } from 'node:path'
 import { studio } from './server.mjs'
 import { tableSnapshot, projectTables, createSQL, validatePackage, packageFormat, workbookRecords, packageFromWorkbook } from './model.mjs'
 import { createMermaid, packageFromMermaid, readMermaid } from './mermaid.mjs'
+import { layoutDomains, domainBounds, intersectsBox } from './canvas-layout.mjs'
+
+test('领域布局适应横竖视口，混排坐标只在视图重排，孤立模型与自引用不丢失',()=>{
+ const input=Array.from({length:24},(_,i)=>({id:'M'+i,domain:i%7,w:344,h:90+i*29%310}))
+ const saved=Object.fromEntries(input.map((m,i)=>[m.id,{x:i%4*450,y:Math.floor(i/4)*500}]))
+ const original=structuredClone(saved)
+ const run=aspect=>{
+  const nodes=new Map(input.map(m=>[m.id,{...m}]))
+  const edges=[{from:'M0',to:'M0'},{from:'M0',to:'M1'},{from:'M1',to:'M8'}]
+  const groups=layoutDomains(nodes,edges,saved,aspect)
+  assert.equal(groups.length,7)
+  const frames=groups.map(({items})=>{
+   assert.equal(new Set(items.map(n=>n.domain)).size,1)
+   assert.ok(items.every(a=>items.every(b=>a===b||!intersectsBox(a,b))))
+   return domainBounds(items)
+  })
+  assert.ok(frames.every(a=>frames.every(b=>a===b||!intersectsBox(a,b))))
+  return frames
+ }
+ const wide=run(2),narrow=run(.5)
+ assert.deepEqual(run(2),wide)
+ assert.ok(domainBounds(wide).w>domainBounds(narrow).w)
+ assert.deepEqual(saved,original)
+})
+
+test('领域布局复用手动坐标，新增模型补位，空领域不生成框',()=>{
+ const nodes=new Map(['A','B','C'].map((id,i)=>[id,{id,domain:i===1?3:0,w:344,h:150}]))
+ const saved={A:{x:-212.5,y:300},B:{x:500,y:120}}
+ const groups=layoutDomains(nodes,[],saved,1.6)
+ assert.equal(groups.length,2)
+ for(const [id,{x,y}] of Object.entries(saved)){
+  assert.equal(nodes.get(id).x,x)
+  assert.equal(nodes.get(id).y,y)
+ }
+ assert.ok(!intersectsBox(nodes.get('A'),nodes.get('C')))
+ assert.ok(!intersectsBox(...groups.map(g=>domainBounds(g.items))))
+ assert.equal(saved.C,undefined)
+})
 
 async function launch(file=':memory:'){
  const server=studio(file).listen(0,'127.0.0.1')

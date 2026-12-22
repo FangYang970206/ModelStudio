@@ -14,7 +14,7 @@ const seed = parse(read('model.plantuml'))
 // 组合为一个页面，使导出的 HTML 在离线环境也能编辑。
 function page(boot={enabled:false}, csrf='') {
   const mermaid = read('mermaid.mjs').replace(/^import [^\n]+\n/,'')
-  const code = [read('model.mjs'),mermaid,...['workspace.js','editor.js','excel.js','excel-reader.js'].map(read)].join('\n')
+  const code = [read('model.mjs'),mermaid,...['canvas-layout.mjs','workspace.js','editor.js','excel.js','excel-reader.js'].map(read)].join('\n')
   const bootJson=JSON.stringify(boot).replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('&','\\u0026')
   return read('index.html').replace('/* styles */', () => read('editor.css')+read('studio.css'))
     .replace('/* ai-boot */', () => bootJson)

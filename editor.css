@@ -182,3 +182,19 @@ nav{gap:14px}
 #keyName[hidden]{display:none}
 .indexCol{display:inline-flex;max-width:100%;gap:3px}
 .schema .indexes code{word-break:break-word}
+#map .domainFrame{position:absolute;border:3px solid color-mix(in srgb,var(--tone) 52%,white);border-radius:24px;background:color-mix(in srgb,var(--tone) 6%,#fff)}
+#map .domainFrame.blocked{border-color:#bd293e;background:#fff0f0}
+#map .domainTitle{position:absolute;top:6px;left:35px;max-width:344px;gap:16px;height:56px;border:0;border-radius:12px;background:none;padding:0 6px;color:color-mix(in srgb,var(--tone) 80%,#122c37);font-size:32px;cursor:zoom-in}
+#map .domainTitle:hover{background:white}
+#map .domainTitle span{border-radius:24px;padding:0 12px;font-size:24px;font-weight:600;background:color-mix(in srgb,var(--tone) 13%,white)}
+#map .wire.crossDomain:where(:not(.lit,.dim)){opacity:.4}
+#map .wire.crossDomain:hover{opacity:1}
+main>section{container-type:inline-size}
+@container (max-width:930px){.mapTips{display:none}}
+#map [data-model] .head strong{font-size:19px;line-height:24px}
+#map [data-model] .head button{flex:none}
+#map [data-model] .head>div{min-width:0;overflow-wrap:anywhere}
+@media(max-width:800px){
+ #map .domainTitle{font-size:40px;line-height:1.2}
+ #map .domainTitle span{font-size:31px}
+}

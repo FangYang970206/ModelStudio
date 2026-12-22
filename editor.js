@@ -94,7 +94,7 @@ const jump=id=>'<button data-go="'+id+'">'+esc(by(id).name)+'</button>'
 function renderView(){
  if(frame){cancelAnimationFrame(frame);frame=null}
  gesture=null
- if(!canvasView())nodes=null
+ if(!canvasView()){nodes=null;domainFrames=[]}
  $('#relationMode').hidden=tab!==5
  if(databaseView()){
   schema=projectTables(db)
@@ -129,9 +129,38 @@ function render(){renderView();window.ModelStudioNotifySelection?.()}
 let width,height
 // 全局图坐标按版本保存，视口平移与缩放不改变模型坐标。
 let nodes,links,camera,gesture,highlight=null
-// 先按连接密度放置模型，再交换位置，降低跨列距离、穿越和交叉代价。
+let domainFrames=[]
+function placeCard(n,x,y){
+ n.x=x;n.y=y
+ n.el.style.left=x+'px';n.el.style.top=y+'px'
+}
+function updateDomainFrame(frame){
+ Object.assign(frame,domainBounds(frame.items))
+ const {x,y,w,h}=frame
+ Object.assign(frame.el.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'})
+}
+function layoutModels(){
+ const aspect=Math.max(.5,Math.min(2.4,view.clientWidth/view.clientHeight))
+ domainFrames=layoutDomains(nodes,links.map(([e])=>e),db.positions,aspect)
+ for(const n of nodes.values())placeCard(n,n.x,n.y)
+ const wires=$('#map .wires')
+ for(const frame of domainFrames){
+  const domain=frame.items[0].domain
+  const el=frame.el=document.createElement('div')
+  el.className='domainFrame'
+  el.dataset.domain=domain
+  el.style.setProperty('--tone',colors[domain])
+  el.innerHTML='<button class="domainTitle" title="'+esc(domains[domain])+' · 点击放大，拖动整个领域"><strong class="clip">'+esc(domains[domain])+'</strong><span>'+frame.items.length+'</span></button>'
+  el.firstChild.onclick=()=>{
+   highlight=null;tree();paintFocus();fitBoxes([frame])
+  }
+  wires.before(el)
+  updateDomainFrame(frame)
+ }
+}
+// 两种表关系图沿用独立布局，不套用模型领域。
 const layouts=new WeakMap()
-function layout(){
+function layoutTables(){
  const signature=JSON.stringify([positionKey(),[...nodes.values()].map(n=>[n.id,n.w,n.h]),links.map(([e])=>[e.from,e.to])])
  let cache=layouts.get(db)
  if(!cache)layouts.set(db,cache=new Map())
@@ -212,7 +241,7 @@ function layout(){
  cache.set(signature,Object.fromEntries(list.map(({id,x,y})=>[id,{x,y}])))
 }
 // 对每条关系比较多个正交走线，优先避开模型，其次减少共线和交叉。
-function route(a,b,sy,ty,used,fieldPort){
+function route(a,b,sy,ty,used,fieldPort,obstacles){
  const dir=a.x<=b.x?1:-1
  const sx=a.x+(dir>0?a.w:0),tx=b.x+(dir<0?b.w:0)
  // 大规模关系图限制候选走线，避免逐条遍历全部节点与历史线段。
@@ -232,7 +261,7 @@ function route(a,b,sy,ty,used,fieldPort){
   let cost=parts.length*18
   for(const s of parts){
    cost+=s.hi-s.lo
-   for(const n of nodes.values()){
+   for(const n of obstacles){
     const start=s.h?n.x:n.y,end=start+(s.h?n.w:n.h)
     const low=s.h?n.y:n.x,high=low+(s.h?n.h:n.w)
     if(s.k>low&&s.k<high&&s.lo<end&&s.hi>start)cost+=100000
@@ -275,7 +304,7 @@ function route(a,b,sy,ty,used,fieldPort){
   }
   if(Math.abs(tx-sx)>240||best>90000){
    const gaps=new Set([(sy+ty)/2])
-   for(const n of nodes.values()){
+   for(const n of obstacles){
     if(n.x<Math.max(sx,tx)&&n.x+n.w>Math.min(sx,tx)){
      for(const offset of [14,28,42]){
       gaps.add(n.y-offset);gaps.add(n.y+n.h+offset)
@@ -297,8 +326,8 @@ function overview(){
  const items=tables?[...schema.tables.values()]:db.models
  view.innerHTML='<div id="map"><svg class="wires"></svg>'+items.map(tables?tableCard:card).join('')+'</div>'
  toolbar()
- foot.insertAdjacentHTML('afterbegin','<button id="arrange" title="重新排列全部模型">自动布局</button>')
- $('#fit').insertAdjacentHTML('beforebegin','<small class="mapTips">单击聚焦 · 空白处恢复 · 滚轮缩放</small>')
+ foot.insertAdjacentHTML('afterbegin','<button id="arrange" title="按领域重新排列全部模型">自动布局</button>')
+ $('#fit').insertAdjacentHTML('beforebegin','<small class="mapTips">'+(tables?'单击聚焦 · 空白处恢复 · 滚轮缩放':'领域标题可点击放大或拖动')+'</small>')
  $('#arrange').onclick=()=>{delete db[positionKey()];layouts.delete(db);camera=null;overview();persist()}
  $('#arrange').insertAdjacentHTML('afterend','<button id="locate" title="以可阅读的大小居中显示选中模型">定位选中</button>')
  if(tables){
@@ -318,19 +347,21 @@ function overview(){
   el.dataset.id=m.id
   el.style.setProperty('--tone',colors[m.domain]||'#008779')
   el.querySelector('.head').title='拖动标题移动位置'
-  return [m.id,{id:m.id,el,w:el.offsetWidth,h:el.offsetHeight}]
+  return [m.id,{id:m.id,domain:m.domain,el,w:el.offsetWidth,h:el.offsetHeight}]
  }))
  // 每个引用字段独立出线，同端点的显式关系附在字段线上。
  links=tables?tableLinks():relationshipGroups(db).flatMap(({fields,edges})=>
   fields.length?fields.map(f=>[...edges,f]):[edges])
- layout()
+ domainFrames=[]
+ if(tables)layoutTables()
+ else layoutModels()
  const distance=([e])=>{
   const a=nodes.get(e.from),b=nodes.get(e.to)
   return Math.abs(a.x-b.x)+Math.abs(a.y-b.y)
  }
  links.sort((a,b)=>distance(a)-distance(b))
  drawLinks()
- if(!camera)fitAll()
+ if(!camera||camera.fit)fitAll()
  else transform()
 }
 // 每个端点与共享表之间只画一条物理连线，聚焦时按关系类型筛选两段路径。
@@ -349,6 +380,11 @@ function tableLinks(){
  return [...groups.values()]
 }
 function drawLinks(){
+ const obstacles=[...nodes.values()]
+ for(const {el,x,y} of domainFrames){
+  const title=el.firstChild
+  obstacles.push({x:x+el.clientLeft+title.offsetLeft,y:y+el.clientTop+title.offsetTop,w:title.offsetWidth,h:title.offsetHeight})
+ }
  const markers=inks.map((color,i)=>'<marker id="arrow'+i+'" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L9 5L1 9Z" fill="'+(i===2?'white':color)+'" stroke="'+color+'"/></marker>').join('')
  const used=[]
  for(const row of all('#map .port'))row.classList.remove('port','left','right')
@@ -368,13 +404,14 @@ function drawLinks(){
   const sy=a.y+(row?row.offsetTop+row.offsetHeight/2:16+i%4*10)
   const end=tab===5?b.el.querySelectorAll('.field')[e.end]:null
   const ty=end?b.y+end.offsetTop+end.offsetHeight/2:b.y+6+52*(incoming.indexOf(e)+1)/(incoming.length+1)
-  const d=route(a,b,sy,ty,used,!!row)
+  const d=route(a,b,sy,ty,used,!!row,obstacles)
   if(row){
    row.classList.add('port',parseFloat(d.slice(1))===a.x?'left':'right')
    row.style.setProperty('--port',inks[e.kind])
   }
   const tip=tab===5?group.map(r=>r.type).join(' / '):by(a.id).name+' → '+by(b.id).name+' · '+group.map(r=>[kinds[r.kind],multiplicity(r),r.note].join(' ')).join(' / ')
-  return '<path class="wire" data-label="type-'+i+'" data-field="'+index+'" data-from="'+a.id+'" data-to="'+b.id+'" d="'+d+'" stroke="'+inks[e.kind]+'" fill="none" stroke-width="2" stroke-linejoin="round" '+([1,3].includes(e.kind)?'stroke-dasharray="7 4"':'')+' marker-end="url(#arrow'+e.kind+')"><title>'+esc(tip)+'</title></path>'
+  const cross=tab===3&&a.domain!==b.domain?' crossDomain':''
+  return '<path class="wire'+cross+'" data-label="type-'+i+'" data-field="'+index+'" data-from="'+a.id+'" data-to="'+b.id+'" d="'+d+'" stroke="'+inks[e.kind]+'" fill="none" stroke-width="2" stroke-linejoin="round" '+([1,3].includes(e.kind)?'stroke-dasharray="7 4"':'')+' marker-end="url(#arrow'+e.kind+')"><title>'+esc(tip)+'</title></path>'
  })
  $('.wires').innerHTML='<defs>'+markers+'</defs>'+paths.join('')
  if(logical())placeTypes()
@@ -441,6 +478,7 @@ function paintFocus(){
   const {from,to}=wire.dataset
   const direct=tab===5&&!logical()?activeWires.has(from+'>'+to):from===highlight||to===highlight
   wire.classList.toggle('dim',!!highlight&&!direct)
+  wire.classList.toggle('lit',direct)
   if(logical()){
    const label=document.getElementById(wire.dataset.label)
    label.classList.toggle('dim',!!highlight&&!direct)
@@ -470,12 +508,17 @@ function transform(){
  $('#scale').textContent=Math.round(z*100)+'%'
 }
 function fitAll(){
- const list=[...nodes.values()]
+ const list=domainFrames.length?domainFrames.slice():[...nodes.values()]
  if(logical())for(const label of all('#map .typeLabel')){
   list.push({x:label.offsetLeft-label.offsetWidth/2,y:label.offsetTop-label.offsetHeight/2,w:label.offsetWidth,h:label.offsetHeight})
  }
- const x=Math.min(...list.map(n=>n.x))-58,y=Math.min(...list.map(n=>n.y))-44
- const w=Math.max(...list.map(n=>n.x+n.w))-x+110,h=Math.max(...list.map(n=>n.y+n.h))-y+44
+ fitBoxes(list)
+ camera.fit=tab===3
+}
+function fitBoxes(list){
+ const [left,right,vertical]=tab===3?[32,32,32]:[58,110,44]
+ const x=Math.min(...list.map(n=>n.x))-left,y=Math.min(...list.map(n=>n.y))-vertical
+ const w=Math.max(...list.map(n=>n.x+n.w))-x+right,h=Math.max(...list.map(n=>n.y+n.h))-y+vertical
  const z=Math.min(1,view.clientWidth/w,view.clientHeight/h)
  camera={x:(view.clientWidth-w*z)/2-x*z,y:(view.clientHeight-h*z)/2-y*z,z}
  transform()
@@ -501,10 +544,13 @@ view.addEventListener('wheel',e=>{
  zoomAt(Math.exp(-Math.sign(e.deltaY)*.16),e.clientX-rect.left,e.clientY-rect.top)
 },{passive:false})
 function beginMap(e){
- if(!nodes||e.button!==0||e.target.closest('button')||gesture)return
+ const title=e.target.closest('.domainTitle')
+ if(!nodes||e.button!==0||(!title&&e.target.closest('button'))||gesture)return
  const node=nodes.get(e.target.closest('article')?.dataset.id)
- gesture={node,x:e.clientX,y:e.clientY,origin:node||camera,id:e.pointerId}
- gesture.left=gesture.origin.x;gesture.top=gesture.origin.y
+ const group=domainFrames.find(f=>title?f.el===title.parentElement:node&&f.items.includes(node))
+ const items=title?group.items:node?[node]:[]
+ gesture={node,title,group,x:e.clientX,y:e.clientY,left:camera.x,top:camera.y,id:e.pointerId,
+  origins:items.map(n=>({n,x:n.x,y:n.y}))}
  view.setPointerCapture(e.pointerId)
  if(node){highlight=current=node.id;tree();paintFocus()}
 }
@@ -520,12 +566,17 @@ function applyMove(e){
  const g=gesture,dx=e.clientX-g.x,dy=e.clientY-g.y
  if(!g.moved&&Math.hypot(dx,dy)<3)return
  g.moved=true
- if(g.node){
-  const n=g.node
-  n.x=g.left+dx/camera.z;n.y=g.top+dy/camera.z
-  n.el.style.left=n.x+'px';n.el.style.top=n.y+'px'
+ if(g.origins.length){
+  for(const {n,x,y} of g.origins)placeCard(n,x+dx/camera.z,y+dy/camera.z)
+  if(g.group){
+   updateDomainFrame(g.group)
+   g.blocked=(g.node&&g.group.items.some(other=>other!==g.node&&intersectsBox(g.node,other,8)))||
+    domainFrames.some(other=>other!==g.group&&intersectsBox(g.group,other,8))
+   g.group.el.classList.toggle('blocked',g.blocked)
+  }
   if(!g.wires){
-   g.wires=all('#map .wire').filter(w=>[w.dataset.from,w.dataset.to].includes(n.id))
+   const ids=new Set(g.origins.map(({n})=>n.id))
+   g.wires=all('#map .wire').filter(w=>ids.has(w.dataset.from)||ids.has(w.dataset.to))
    $('#map').classList.add('moving')
   }
   for(const wire of g.wires){
@@ -533,16 +584,26 @@ function applyMove(e){
    const x=a.x+a.w/2,y=a.y+a.h/2,u=b.x+b.w/2,v=b.y+b.h/2
    wire.setAttribute('d','M'+x+' '+y+' C'+(x+u)/2+' '+y+' '+(x+u)/2+' '+v+' '+u+' '+v)
   }
- }else{camera.x=g.left+dx;camera.y=g.top+dy;transform()}
+ }else{camera.fit=false;camera.x=g.left+dx;camera.y=g.top+dy;transform()}
 }
 function finishMap(e){
  if(!gesture||gesture.id!==e.pointerId)return
  if(frame){cancelAnimationFrame(frame);frame=null;applyMove(lastMove)}
  if(!gesture.node&&!gesture.moved){
-  highlight=null;tree();paintFocus()
+  // 指针由画布捕获，未拖动时还原标题按钮的点击行为。
+  if(gesture.title)gesture.title.click()
+  else{highlight=null;tree();paintFocus()}
  }
- if(gesture.node&&gesture.moved){
+ if(gesture.origins.length&&gesture.moved){
   $('#map').classList.remove('moving')
+  if(gesture.blocked){
+   for(const {n,x,y} of gesture.origins)placeCard(n,x,y)
+   gesture.group.el.classList.remove('blocked')
+   updateDomainFrame(gesture.group)
+   drawLinks();gesture=null
+   toast('与其他模型或领域重叠，已恢复原位。')
+   return
+  }
   drawLinks()
   db[positionKey()]=Object.fromEntries([...nodes].map(([id,n])=>[id,{x:n.x,y:n.y}]))
   persist()
@@ -559,10 +620,13 @@ new ResizeObserver(()=>{
  if(tab===0){graph();aiObservedWidth=w;aiObservedHeight=h;return}
  if(canvasView()&&nodes?.size){
   if(camera&&aiObservedWidth>0&&aiObservedHeight>0&&(w!==aiObservedWidth||h!==aiObservedHeight)){
-   // 面板拖动只改变视口尺寸，保留用户当前缩放和画布中心的世界坐标。
-   const cx=(aiObservedWidth/2-camera.x)/camera.z,cy=(aiObservedHeight/2-camera.y)/camera.z
-   camera={x:w/2-cx*camera.z,y:h/2-cy*camera.z,z:camera.z}
-   transform()
+   // 全图模式下保持所有领域可见，手动缩放或定位后保留中心和比例。
+   if(camera.fit)fitAll()
+   else{
+    const cx=(aiObservedWidth/2-camera.x)/camera.z,cy=(aiObservedHeight/2-camera.y)/camera.z
+    camera={x:w/2-cx*camera.z,y:h/2-cy*camera.z,z:camera.z}
+    transform()
+   }
   }else if(!camera)fitAll()
  }
  aiObservedWidth=w;aiObservedHeight=h
@@ -1086,7 +1150,10 @@ $('#modelForm').onsubmit=ev=>{
   db.positions[editing]=canvasPoint
  }
  current=editing;highlight=canvasView()?editing:null;if(!canvasView()&&tab!==4)tab=0;dialog.close();$('#query').value='';render()
- if(canvasView()&&added&&!canvasPoint)locate(current)
+ if(canvasView()&&added){
+  const placed=nodes.get(current)
+  if(!canvasPoint||placed.x!==canvasPoint.x||placed.y!==canvasPoint.y)locate(current)
+ }
  active().data=db
  persist()
 }
