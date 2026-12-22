@@ -187,20 +187,14 @@ test('能力检测遵守配置的输出预算，正文耗尽预算时给出专�
   assert.equal(fake.requests[1].body.max_tokens, 384)
 })
 
-test('Base URL 校验拒绝凭据、片段、查询、完整端点和云元数据；明文 HTTP 需明确授权', async () => {
+test('Base URL 校验拒绝凭据、片段、查询、完整端点和云元数据', async () => {
   const { apiA, fake, close } = await launchAi()
   try {
     for (const baseUrl of ['https://user:pass@example.com/v1', 'https://example.com/v1#frag', 'https://example.com/v1?x=1', 'https://example.com/v1/chat/completions', 'https://example.com/v1/models', 'file:///etc/passwd', 'not a url', 'http://metadata.google.internal/v1', 'http://169.254.169.254/v1']) {
-      const response = await apiA('/providers', 'POST', { name: '坏地址' + Math.random(), baseUrl, authMode: 'none', defaultModel: 'x', options: { allowInsecure: true } })
+      const response = await apiA('/providers', 'POST', { name: '坏地址' + Math.random(), baseUrl, authMode: 'none', defaultModel: 'x' })
       assert.ok([400].includes(response.status), baseUrl + ' -> ' + response.status)
       if (baseUrl.includes('metadata') || baseUrl.includes('169.254')) assert.equal(response.value.code, 'metadata_target')
     }
-    const insecure = await apiA('/providers', 'POST', { name: '未授权明文', baseUrl: fake.baseUrl, authMode: 'none', defaultModel: 'fake-model' })
-    assert.equal(insecure.status, 201)
-    const models = await apiA('/providers/' + insecure.value.provider.id + '/models', 'POST', {})
-    assert.equal(models.status, 400)
-    assert.equal(models.value.code, 'insecure_http')
-
     const noCredPlain = await apiA('/providers', 'POST', { name: '明文敏感头', baseUrl: 'https://example.com/v1', authMode: 'none', defaultModel: 'x', options: { headers: [{ name: 'X-API-Key', value: 'plaintext' }] } })
     assert.equal(noCredPlain.status, 400)
     assert.equal(noCredPlain.value.code, 'sensitive_header')
@@ -210,7 +204,7 @@ test('Base URL 校验拒绝凭据、片段、查询、完整端点和云元数�
     const badRef = await apiA('/providers', 'POST', { name: '坏引用', baseUrl: 'https://example.com/v1', authMode: 'env', secretRef: 'PATH', defaultModel: 'x' })
     assert.equal(badRef.status, 400)
     assert.equal(badRef.value.code, 'invalid_secret_ref')
-    const noDefault = await apiA('/providers', 'POST', { name: '无默认模型', baseUrl: fake.baseUrl, authMode: 'none', defaultModel: '', options: { allowInsecure: true } })
+    const noDefault = await apiA('/providers', 'POST', { name: '无默认模型', baseUrl: fake.baseUrl, authMode: 'none', defaultModel: '' })
     assert.equal(noDefault.status, 201)
     const missingModel = await apiA('/providers/' + noDefault.value.provider.id + '/test', 'POST', { mode: 'quick' })
     assert.equal(missingModel.status, 400)
@@ -218,6 +212,31 @@ test('Base URL 校验拒绝凭据、片段、查询、完整端点和云元数�
     const unknownField = await apiA('/providers', 'POST', { name: 'x', baseUrl: fake.baseUrl, authMode: 'none', model: 'not-allowed' })
     assert.equal(unknownField.status, 400)
   } finally { await close() }
+})
+
+test('HTTP 服务直接获取模型和测试连接，兼容旧客户端和已有配置', async t => {
+  const { apiA, fake, createProvider, close, dbFile } = await launchAi()
+  t.after(close)
+  const baseUrl = new URL(fake.baseUrl)
+  baseUrl.hostname = 'localhost'
+  const provider = await createProvider({ baseUrl: baseUrl.href, authMode: 'ephemeral', apiKey: 'test-http-key', options: { allowInsecure: false } }, null)
+  assert.equal(provider.options.allowInsecure, undefined)
+  const endpoint = '/providers/' + provider.id
+  const initial = await apiA(endpoint + '/test', 'POST', { mode: 'quick' })
+  assert.equal(initial.value.checks.basic.status, 'pass')
+  const sql = new DatabaseSync(dbFile)
+  try {
+    const legacyOptions = { ...provider.options, allowInsecure: false }
+    sql.prepare('UPDATE ai_providers SET options_json=? WHERE id=?').run(JSON.stringify(legacyOptions), provider.id)
+  } finally { sql.close() }
+  const models = await apiA(endpoint + '/models', 'POST', {})
+  assert.equal(models.status, 200)
+  assert.ok(models.value.models.some(model => model.id === 'fake-model'))
+  const quick = await apiA(endpoint + '/test', 'POST', { mode: 'quick' })
+  assert.equal(quick.value.checks.basic.status, 'pass')
+  assert.equal(quick.value.cached, true)
+  assert.equal(fake.requests.length, 2)
+  for (const request of fake.requests) assert.equal(request.headers.authorization, 'Bearer test-http-key')
 })
 
 test('同源不跟随重定向且错误不回显上游响应体', async () => {

@@ -4,7 +4,7 @@ import { Icon, Markdown, Loading, Empty, safeHost, formatBytes, formatTime } fro
 
 const DEFAULT_PROVIDER = {
   name: '', baseUrl: '', authMode: 'none', secretRef: '', apiKey: '', defaultModel: '', isDefault: false,
-  options: { contextBudget: 32000, stream: true, timeoutMs: 60000, maxSteps: 8, allowInsecure: false, headers: [] }
+  options: { contextBudget: 32000, stream: true, timeoutMs: 60000, maxSteps: 8, headers: [] }
 }
 const CHECK_LABEL = { basic: '基本对话', stream: '增量流式', tool: '单次工具调用', toolResult: '工具结果回传后的下一步', structured: '结构化输出' }
 const CHECK_STATUS = { pass: '通过', unsupported: '不支持', failed: '暂时失败' }
@@ -18,7 +18,6 @@ function ProviderForm({ provider, onSaved, onDeleted, notify }) {
   } : { ...DEFAULT_PROVIDER, options: { ...DEFAULT_PROVIDER.options }, headersText: '[\n]\n', temperature: '', maxOutputTokens: '' })
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [messageKind, setMessageKind] = useState('')
   const [models, setModels] = useState([]), [testResult, setTestResult] = useState(null), [testing, setTesting] = useState(''), [dirty, setDirty] = useState(false)
-  const isHttp = /^http:\/\//i.test(form.baseUrl.trim())
   const set = (key, value) => { setDirty(true); setForm(previous => ({ ...previous, [key]: value })) }
   const setAuthMode = nextMode => {
     setDirty(true)
@@ -36,13 +35,12 @@ function ProviderForm({ provider, onSaved, onDeleted, notify }) {
   async function save() {
     setBusy(true); setMessage(''); setMessageKind('')
     try {
-      if (isHttp && form.authMode !== 'none' && !form.options.allowInsecure) throw new Error('请确认允许通过 HTTP 发送凭据，或将地址改为 HTTPS。')
       let headers
       try { headers = JSON.parse(form.headersText || '[]') } catch { throw new Error('额外请求头必须是有效 JSON 数组，例如 [{"name":"X-Tenant","value":"demo"}]。') }
       if (!Array.isArray(headers)) throw new Error('额外请求头必须是 JSON 数组。')
       const options = {
         contextBudget: Number(form.options.contextBudget), stream: !!form.options.stream, timeoutMs: Number(form.options.timeoutMs), maxSteps: Number(form.options.maxSteps),
-        allowInsecure: isHttp && (form.authMode === 'none' || !!form.options.allowInsecure), headers
+        headers
       }
       if (form.temperature !== '' && form.temperature !== null) options.temperature = Number(form.temperature)
       if (form.maxOutputTokens !== '' && form.maxOutputTokens !== null) options.maxOutputTokens = Number(form.maxOutputTokens)
@@ -91,7 +89,7 @@ function ProviderForm({ provider, onSaved, onDeleted, notify }) {
   const checks = testResult?.checks || {}
   return <div className="settingsForm">
     <label>服务名称<input value={form.name} maxLength={60} onChange={event => set('name', event.target.value)} placeholder="例如 公司建模网关" /></label>
-    <label>服务地址<input value={form.baseUrl} onChange={event => set('baseUrl', event.target.value)} placeholder="http://127.0.0.1:11434/v1" autoCapitalize="off" spellCheck="false" /><small>填写 OpenAI 兼容 Base URL。本机和内网可用 HTTP。</small></label>
+    <label>服务地址<input value={form.baseUrl} onChange={event => set('baseUrl', event.target.value)} placeholder="http://127.0.0.1:11434/v1" autoCapitalize="off" spellCheck="false" /><small>填写 OpenAI 兼容 Base URL，支持 HTTP 和 HTTPS。</small></label>
     <div className="formRow2">
       <label>鉴权方式<select value={form.authMode} onChange={event => setAuthMode(event.target.value)}><option value="none">无鉴权</option><option value="env">环境变量</option><option value="ephemeral">API Key</option></select></label>
       <label>默认模型 ID<input value={form.defaultModel} list="ai-provider-models" onChange={event => set('defaultModel', event.target.value)} placeholder="model-id" /></label>
@@ -99,7 +97,6 @@ function ProviderForm({ provider, onSaved, onDeleted, notify }) {
     </div>
     {form.authMode === 'env' ? <label>环境变量名<input value={form.secretRef} onChange={event => set('secretRef', event.target.value.toUpperCase())} placeholder="MODELSTUDIO_AI_COMPANY_KEY" autoCapitalize="characters" spellCheck="false" /></label> : null}
     {form.authMode === 'ephemeral' ? <label>临时 API Key<input type="password" autoComplete="new-password" value={form.apiKey} onChange={event => set('apiKey', event.target.value)} placeholder={!isNew && provider.secretConfigured ? '留空保持不变' : '请输入 API Key'} /><small>仅在本次服务进程中有效。</small></label> : null}
-    {isHttp && form.authMode !== 'none' ? <label className="checkLabel"><input type="checkbox" checked={!!form.options.allowInsecure} onChange={event => setOption('allowInsecure', event.target.checked)} />允许通过 HTTP 发送凭据</label> : null}
     <details className="advancedBox"><summary>高级设置</summary>
       <div className="formRow2">
         <label>温度（可选）<input type="number" min="0" max="2" step="0.1" value={form.temperature} onChange={event => set('temperature', event.target.value)} placeholder="未配置不发送" /></label>
@@ -164,7 +161,7 @@ export function ProvidersPanel({ notify }) {
       setSelectedId(nextId)
       refresh(nextId)
     }} /> : null}
-    <div className="scopeNote"><Icon name="shield" size={15} /><span>密钥只由服务进程解析。传输密钥时请使用 HTTPS；内网或本机 HTTP 必须在上方明确允许明文传输。更换主机或凭据后，能力检测缓存自动失效。</span></div>
+    <div className="scopeNote"><Icon name="shield" size={15} /><span>密钥由服务进程解析。更换主机或凭据后，能力检测缓存自动失效。</span></div>
   </div>
 }
 

@@ -33,7 +33,7 @@ export async function launchAi({ fake: fakeOptions, fakeServer: injectedFake = n
       name: input.name || '测试服务', baseUrl: input.baseUrl || fakeServer.baseUrl, authMode: input.authMode || 'none',
       ...(input.authMode === 'env' || input.authMode === 'ephemeral' ? { secretRef: input.authMode === 'env' ? (input.secretRef || 'MODELSTUDIO_AI_TEST_KEY') : null } : {}),
       ...(input.authMode === 'ephemeral' ? { apiKey: input.apiKey || 'ephemeral-secret-123' } : {}),
-      defaultModel: model, options: { allowInsecure: true, stream: true, timeoutMs: 5000, contextBudget: 32000, maxSteps: 8, ...(input.options || {}) },
+      defaultModel: model, options: { stream: true, timeoutMs: 5000, contextBudget: 32000, maxSteps: 8, ...(input.options || {}) },
       ...(input.isDefault !== undefined ? { isDefault: input.isDefault } : {}), ...(input.extra || {})
     })
     if (response.status >= 400) throw new Error('create provider failed: ' + response.status + ' ' + JSON.stringify(response.value))

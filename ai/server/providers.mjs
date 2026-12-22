@@ -14,7 +14,7 @@ const ENV_REF = /^MODELSTUDIO_AI_[A-Z0-9_]+$/
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/
 const RESERVED_HEADERS = new Set(['host', 'authorization', 'cookie', 'connection', 'content-length', 'transfer-encoding', 'proxy-authorization', 'upgrade', 'expect', 'te', 'trailer', 'keep-alive'])
 const SENSITIVE_HEADER = /authorization|cookie|token|key|secret|password|signature|credential/i
-const DEFAULT_OPTIONS = { contextBudget: 32000, stream: true, timeoutMs: 60000, maxSteps: 8, headers: [], allowInsecure: false }
+const DEFAULT_OPTIONS = { contextBudget: 32000, stream: true, timeoutMs: 60000, maxSteps: 8, headers: [] }
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
 const sha256 = text => createHash('sha256').update(text).digest('hex')
 
@@ -22,16 +22,13 @@ const metadataBlocked = new BlockList()
 for (const [network, prefix] of [['169.254.0.0', 16], ['fe80::', 10]]) metadataBlocked.addSubnet(network, prefix, network.includes(':') ? 'ipv6' : 'ipv4')
 metadataBlocked.addAddress('100.100.100.200', 'ipv4')
 metadataBlocked.addAddress('fd00:ec2::254', 'ipv6')
-const privateNets = new BlockList()
-for (const [network, prefix] of [['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['127.0.0.0', 8], ['100.64.0.0', 10], ['0.0.0.0', 8], ['169.254.0.0', 16]]) privateNets.addSubnet(network, prefix, 'ipv4')
-for (const [network, prefix] of [['::1', 128], ['::', 128], ['fc00::', 7], ['fe80::', 10]]) privateNets.addSubnet(network, prefix, 'ipv6')
 const metadataHosts = /^(metadata|instance-data|instance_metadata)(\.|$)|(^|\.)metadata\.google\.internal$|(^|\.)metadata\.azure\.com$/i
 
-function checkAddress(address) {
+function isMetadataAddress(address) {
   const family = isIP(address)
   if (!family) throw new AiError(400, 'invalid_address', '模型服务地址无法解析为网络地址。')
   const type = family === 6 ? 'ipv6' : 'ipv4'
-  // IPv4-mapped IPv6 地址也经过同样的元数据与内网判定。
+  // IPv4-mapped IPv6 地址也经过同样的元数据地址检查。
   let mapped = null
   if (family === 6 && /^::ffff:/i.test(address)) {
     const tail = address.slice(-4).split('.').map(Number)
@@ -44,10 +41,9 @@ function checkAddress(address) {
         mapped = [hi >> 8, hi & 255, lo >> 8, lo & 255].join('.')
       }
     }
-    if (mapped) return checkAddress(mapped)
+    if (mapped) return isMetadataAddress(mapped)
   }
-  if (metadataBlocked.check(address, type)) return { blocked: true, private: true }
-  return { blocked: false, private: privateNets.check(address, type) }
+  return metadataBlocked.check(address, type)
 }
 
 function validateHostname(hostname) {
@@ -56,33 +52,22 @@ function validateHostname(hostname) {
   return host
 }
 
-async function resolveAndCheck(hostname, protocol, allowInsecure) {
+async function resolveAndCheck(hostname) {
   const host = validateHostname(hostname)
   if (isIP(host)) {
-    const fact = checkAddress(host)
-    if (fact.blocked) throw new AiError(400, 'metadata_target', '禁止把模型服务指向云元数据或链路本地地址。')
-    if (protocol === 'http:' && (!allowInsecure || !fact.private)) {
-      throw new AiError(400, 'insecure_http', '明文 HTTP 仅允许已明确授权的内网或本机地址；公网地址请使用 HTTPS。')
-    }
-    return { host, addresses: [{ address: host, family: isIP(host) }] }
+    if (isMetadataAddress(host)) throw new AiError(400, 'metadata_target', '禁止把模型服务指向云元数据或链路本地地址。')
+    return
   }
   let records
   try { records = await new Promise((resolve, reject) => dnsLookup(host, { all: true, verbatim: true }, (error, list) => error ? reject(error) : resolve(list))) }
   catch { throw new AiError(502, 'network_error', '无法解析模型服务地址，请检查 Base URL 或本机网络。', { retryable: true }) }
   if (!records?.length) throw new AiError(502, 'network_error', '模型服务地址没有可用的网络记录。', { retryable: true })
-  let anyPrivate = false
   for (const record of records) {
-    const fact = checkAddress(record.address)
-    if (fact.blocked) throw new AiError(400, 'metadata_target', '模型服务地址解析到了被禁止的元数据或链路本地地址。')
-    anyPrivate ||= fact.private
+    if (isMetadataAddress(record.address)) throw new AiError(400, 'metadata_target', '模型服务地址解析到了被禁止的元数据或链路本地地址。')
   }
-  if (protocol === 'http:' && (!allowInsecure || !anyPrivate)) {
-    throw new AiError(400, 'insecure_http', '明文 HTTP 仅允许已明确授权的内网或本机地址；公网地址请使用 HTTPS。')
-  }
-  return { host, addresses: records }
 }
 
-export function normalizeBaseUrl(raw, allowInsecure = false) {
+export function normalizeBaseUrl(raw) {
   if (typeof raw !== 'string' || !raw.trim()) throw new AiError(400, 'invalid_base_url', '请输入模型服务的 Base URL。')
   let url
   try { url = new URL(raw.trim()) } catch { throw new AiError(400, 'invalid_base_url', 'Base URL 不是有效的 HTTP(S) 地址。') }
@@ -95,7 +80,7 @@ export function normalizeBaseUrl(raw, allowInsecure = false) {
     throw new AiError(400, 'base_url_endpoint', '请填写 Base URL，不要粘贴完整的 /chat/completions 或 /models 端点；本服务会按协议拼接路径。')
   }
   const host = validateHostname(url.hostname)
-  if (isIP(host) && checkAddress(host).blocked) throw new AiError(400, 'metadata_target', '禁止把模型服务指向云元数据或链路本地地址。')
+  if (isIP(host) && isMetadataAddress(host)) throw new AiError(400, 'metadata_target', '禁止把模型服务指向云元数据或链路本地地址。')
   url.pathname = path || '/'
   return (url.origin + (url.pathname === '/' ? '' : url.pathname)).replace(/\/+$/, '')
 }
@@ -150,7 +135,6 @@ export function normalizeOptions(input = {}, previous = {}, authMode = 'none') {
   if (!Number.isInteger(merged.maxSteps) || merged.maxSteps < 1 || merged.maxSteps > 32) throw new AiError(400, 'invalid_options', '最大步数必须在 1 到 32 之间。')
   options.maxSteps = merged.maxSteps
   options.stream = merged.stream === true
-  options.allowInsecure = merged.allowInsecure === true
   options.headers = normalizeHeaders(merged.headers, authMode)
   return options
 }
@@ -186,13 +170,13 @@ export function createProviderService(db, { env = process.env, dataDir = '' } = 
       baseUrl: row.base_url, authMode: row.auth_mode, secretRef: row.secret_ref || '',
       secret: secret ? sha256(secret) : '',
       headersDigest: Object.keys(headers).sort().map(name => [name, sha256(headers[name])]),
-      options: { ...json(row.options_json, {}), headers: undefined },
+      options: { ...json(row.options_json, {}), headers: undefined, allowInsecure: undefined },
       structuredProbe: 'json_schema'
     }))
   }
 
   function serialize(row) {
-    const options = json(row.options_json, {})
+    const { allowInsecure: _legacy, ...options } = json(row.options_json, {})
     const auth = row.auth_mode
     const secretConfigured = auth === 'none' ? true : auth === 'env' ? !!(env[row.secret_ref] || '').length : memory.has(row.id)
     return {
@@ -233,19 +217,19 @@ export function createProviderService(db, { env = process.env, dataDir = '' } = 
     } else secretRef = null
     const rawOptions = input.options ?? {}
     if (typeof rawOptions !== 'object' || Array.isArray(rawOptions)) throw new AiError(400, 'invalid_options', '服务参数格式无效。')
+    // 兼容旧客户端发送的 allowInsecure，normalizeOptions 不再保存该字段。
     const unknownOptions = Object.keys(rawOptions).filter(key => !['temperature', 'maxOutputTokens', 'contextBudget', 'stream', 'timeoutMs', 'maxSteps', 'headers', 'allowInsecure'].includes(key))
     if (unknownOptions.length) throw new AiError(400, 'invalid_options', '服务参数包含未知配置项。', { details: { fields: unknownOptions.slice(0, 10) } })
-    const allowInsecure = input.options?.allowInsecure ?? (existing ? json(existing.options_json, {}).allowInsecure ?? false : false)
-    const baseUrl = normalizeBaseUrl(input.baseUrl !== undefined ? input.baseUrl : existing?.base_url, !!allowInsecure)
+    const baseUrl = normalizeBaseUrl(input.baseUrl !== undefined ? input.baseUrl : existing?.base_url)
     const previousOptions = existing ? json(existing.options_json, {}) : {}
     const options = normalizeOptions({ ...previousOptions, ...rawOptions }, {}, authMode)
     const defaultModel = input.defaultModel !== undefined ? (input.defaultModel === '' || input.defaultModel === null ? '' : validateModelId(input.defaultModel)) : (existing?.default_model || '')
     return { name: name.trim(), authMode, secretRef, baseUrl, options, defaultModel }
   }
 
-  async function assertReachableConfig(baseUrl, allowInsecure) {
+  async function assertReachableConfig(baseUrl) {
     const url = new URL(baseUrl)
-    await resolveAndCheck(url.hostname, url.protocol, allowInsecure)
+    await resolveAndCheck(url.hostname)
   }
 
   function create(input) {
@@ -311,21 +295,17 @@ export function createProviderService(db, { env = process.env, dataDir = '' } = 
     return { secret, headers, options }
   }
 
-  async function guardedFetchFor(baseUrl, allowInsecure) {
+  async function guardedFetchFor(baseUrl) {
     const url = new URL(baseUrl)
-    const checked = await resolveAndCheck(url.hostname, url.protocol, allowInsecure)
-    const host = checked.host
+    await resolveAndCheck(url.hostname)
     const agent = new Agent({
       connect: {
         lookup(hostname, options, callback) {
           dnsLookup(hostname, { all: true, verbatim: true }, (error, records) => {
             if (error) return callback(error)
             try {
-              const protocol = url.protocol
               for (const record of records) {
-                const fact = checkAddress(record.address)
-                if (fact.blocked) throw new AiError(400, 'metadata_target', '模型服务地址解析到了被禁止的地址。')
-                if (protocol === 'http:' && (!allowInsecure || !fact.private)) throw new AiError(400, 'insecure_http', '明文 HTTP 仅允许明确授权的内网或本机地址。')
+                if (isMetadataAddress(record.address)) throw new AiError(400, 'metadata_target', '模型服务地址解析到了被禁止的地址。')
               }
               const wanted = options?.family === 4 || options?.family === 6 ? records.filter(record => record.family === options.family) : records
               const record = (wanted.length ? wanted : records)[0]
@@ -352,7 +332,7 @@ export function createProviderService(db, { env = process.env, dataDir = '' } = 
 
   async function clientFor(target, modelId, { structured = false } = {}) {
     const credentials = credentialsForRow(target)
-    const guarded = await guardedFetchFor(target.base_url, !!credentials.options.allowInsecure)
+    const guarded = await guardedFetchFor(target.base_url)
     const provider = createOpenAICompatible({
       name: 'modelstudio', baseURL: target.base_url,
       ...(credentials.secret ? { apiKey: credentials.secret } : {}),
@@ -379,7 +359,7 @@ export function createProviderService(db, { env = process.env, dataDir = '' } = 
   async function fetchModels(id) {
     const target = requireRow(id)
     const credentials = credentialsForRow(target)
-    const guarded = await guardedFetchFor(target.base_url, !!credentials.options.allowInsecure)
+    const guarded = await guardedFetchFor(target.base_url)
     try {
       const response = await guarded.fetch(target.base_url + '/models', {
         method: 'GET', headers: { Accept: 'application/json', ...(credentials.secret ? { Authorization: 'Bearer ' + credentials.secret } : {}), ...credentials.headers }
@@ -543,6 +523,6 @@ export function createProviderService(db, { env = process.env, dataDir = '' } = 
     list, get, create, update, remove, test, fetchModels, capabilities, cachedCapabilities,
     resolveCredentials: credentialsForRow, clientFor, guardedFetchFor, upstreamError, callSettings,
     assertReachableConfig, validateModelId, serialize, fingerprint, requireRow,
-    testHelpers: { checkAddress, resolveAndCheck, normalizeHeaders }
+    testHelpers: { isMetadataAddress, resolveAndCheck, normalizeHeaders }
   }
 }
