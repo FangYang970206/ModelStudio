@@ -257,21 +257,34 @@ $('#fork').onclick=()=>versionEditor(true)
 $('#versionCancel').onclick=()=>versionDialog.close()
 $('#exportJson').onclick=()=>{
  const value={format:packageFormat,domains,name:active().name,data:db,database:tableSnapshot(db)}
+ downloadModelFile(JSON.stringify(value,null,2),'模型与数据库表-'+sqlName(active().name)+'.json','application/json')
+}
+$('#exportMermaid').onclick=()=>{
+ const source=createMermaid({name:active().name,domains,data:db})
+ downloadModelFile(source,'模型与关系-'+sqlName(active().name)+'.mmd','text/plain;charset=utf-8')
+}
+function downloadModelFile(content,name,type){
  const a=document.createElement('a')
- a.href=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}))
- a.download='模型与数据库表-'+sqlName(active().name)+'.json'
+ a.href=URL.createObjectURL(new Blob([content],{type}))
+ a.download=name
  a.click()
  setTimeout(()=>URL.revokeObjectURL(a.href),30000)
 }
 const importFile=$('#importFile')
+const importFormats={
+ JSON:{accept:'.json,application/json',read:readJSON},
+ Excel:{accept:'.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',read:readWorkbook},
+ Mermaid:{accept:'.mmd,.mermaid',read:readMermaid,hint:'请选择 Mermaid 类图（classDiagram）或实体关系图（erDiagram）。'}
+}
 let importFormat
 function chooseImport(format){
- importFormat=format
- importFile.accept=format==='JSON'?'.json,application/json':'.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ importFormat=importFormats[format]
+ importFile.accept=importFormat.accept
  importFile.click()
 }
 $('#importJson').onclick=()=>chooseImport('JSON')
 $('#importExcel').onclick=()=>chooseImport('Excel')
+$('#importMermaid').onclick=()=>chooseImport('Mermaid')
 importFile.onchange=async()=>{
  const file=importFile.files[0], format=importFormat
  if(!file)return
@@ -279,7 +292,7 @@ importFile.onchange=async()=>{
  let issue
  await transition(async()=>{
   try{
-   const value=format==='JSON'?await readJSON(file):await readWorkbook(file)
+   const value=await format.read(file)
    let name=value.name,n=1
    while(book.items.some(v=>v.name===name)){
     const suffix=' ('+(++n)+')'
@@ -291,6 +304,7 @@ importFile.onchange=async()=>{
  })
  if(issue){
   $('#importError').textContent=issue
+  $('#importHint').textContent=format.hint||'请使用 ModelStudio 导出的对应格式文件作为模板。'
   $('#importErrorDialog').showModal()
  }
 }

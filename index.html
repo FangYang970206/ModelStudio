@@ -18,10 +18,10 @@
 <button id="status" aria-live="polite" title="点击立即保存"></button>
 <div class="actions">
 <button id="importMenu" popovertarget="imports">导入</button>
-<div class="actionMenu" popover id="imports" aria-label="导入格式"><button id="importJson">模型与表格 · JSON</button><button id="importExcel">模型字典 · Excel</button></div>
+<div class="actionMenu" popover id="imports" aria-label="导入格式"><button id="importJson">模型与表格 · JSON</button><button id="importExcel">模型字典 · Excel</button><button id="importMermaid">模型与关系 · Mermaid</button></div>
 <input hidden type="file" id="importFile">
 <button class="primary" id="exportMenu" popovertarget="downloads">导出</button>
-<div class="actionMenu" popover id="downloads" aria-label="导出格式"><button id="exportJson">模型与表格 · JSON</button><button id="export">模型字典 · Excel</button><button id="exportSQL">数据库结构 · SQL</button><button id="saveHtml">离线项目 · HTML</button></div>
+<div class="actionMenu" popover id="downloads" aria-label="导出格式"><button id="exportJson">模型与表格 · JSON</button><button id="export">模型字典 · Excel</button><button id="exportMermaid">模型与关系 · Mermaid</button><button id="exportSQL">数据库结构 · SQL</button><button id="saveHtml">离线项目 · HTML</button></div>
 <button id="aiToggle" hidden aria-expanded="false" aria-controls="aiPanel">AI 助手</button>
 </div>
 </header>
@@ -79,7 +79,7 @@
 <dialog id="importErrorDialog" class="compactDialog" aria-labelledby="importErrorTitle">
 <form method="dialog">
 <div class="row"><h2 id="importErrorTitle">导入失败</h2></div>
-<div class="inputs"><p id="importError"></p><small>请使用 ModelStudio 导出的对应格式文件作为模板。</small></div>
+<div class="inputs"><p id="importError"></p><small id="importHint"></small></div>
 <div class="row"><button class="primary push" autofocus>确定</button></div>
 </form></dialog>
 

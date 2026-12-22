@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { studio } from './server.mjs'
 import { tableSnapshot, projectTables, createSQL, validatePackage, packageFormat, workbookRecords, packageFromWorkbook } from './model.mjs'
+import { createMermaid, packageFromMermaid, readMermaid } from './mermaid.mjs'
 
 async function launch(file=':memory:'){
  const server=studio(file).listen(0,'127.0.0.1')
@@ -57,6 +58,87 @@ test('Excel records preserve model data and reject malformed templates',async t=
  assert.throws(()=>packageFromWorkbook(rows),/Excel 第 .+ 行（字段）/)
  rows.splice(0,1)
  assert.throws(()=>packageFromWorkbook(rows),/缺少受支持的模型导入数据区/)
+})
+test('Mermaid class diagram round trips model data and applies diagram edits',async t=>{
+ const {api,close}=await launch()
+ t.after(close)
+ const {domains,data}=await api('/1/versions/1')
+ const name='中文版本'
+ const model=data.models[0]
+ domains.push('空领域')
+ model.name='请求 "类型" \n [名称] #32;'
+ model.fields[0]={name:'字段 (名称):test',type:'string',many:false,length:32,required:true,mark:4}
+ model.keys={pk:'',name:'model_uuid',indexes:[[model.fields[0].name,'']]}
+ data.edges[0].note=' 含 %、换行\n、分号; 和 "引号" '
+ data.relationKeys={pk:'',name:'id',indexes:[['type','target_id']]}
+ data.positions={[model.id]:{x:12.4,y:-7}}
+ data.logicalPositions={}
+ data.tablePositions={'@relation':{x:0,y:20}}
+ const source=createMermaid({name,domains,data})
+ const result=await readMermaid(new File([source],'模型.MMD'))
+ assert.deepEqual(result,{format:packageFormat,name,domains,data,database:tableSnapshot(data)})
+ validatePackage(result)
+ const edited=packageFromMermaid(source.replace(' : +boolean enable',' : +boolean enabled'))
+ assert.equal(edited.data.models[0].fields.find(f=>f.name==='enabled').type,'boolean')
+ const saved=await api('/1/versions','POST',result)
+ assert.deepEqual((await api('/1/versions/'+saved.id)).data,data)
+ const empty={name:'空版本',domains:['默认域'],data:{models:[],edges:[]}}
+ const emptySource=createMermaid(empty)
+ assert.match(emptySource,/direction TB/)
+ assert.deepEqual(packageFromMermaid(emptySource).data,empty.data)
+})
+test('Mermaid imports external class and ER diagrams with independent fields and relationships',()=>{
+ const classDiagram=`---
+title: Sample
+---
+classDiagram
+direction LR
+namespace 销售 {
+ class Order["订单"] {
+  +List~Product~ products
+  +total : decimal
+  +calculate() decimal
+ }
+ class Product
+}
+<<abstract>> Product
+Product : +string title
+Order *-- "1..*" Product : 包含
+Order --|> Record
+accTitle: Sales
+`
+ const fromClass=packageFromMermaid(classDiagram,'外部类图')
+ assert.equal(fromClass.name,'外部类图')
+ assert.deepEqual(fromClass.domains,['销售','默认域'])
+ assert.equal(fromClass.data.models.length,3)
+ const [order,product,record]=fromClass.data.models
+ assert.equal(order.name,'订单')
+ assert.equal(product.abs,true)
+ assert.deepEqual(order.fields,[{name:'products',type:'@Product',many:true},{name:'total',type:'decimal',many:false}])
+ assert.deepEqual(fromClass.data.edges,[
+  {from:order.id,to:product.id,kind:0,mult:'1..*',note:'包含'},
+  {from:order.id,to:record.id,kind:2,mult:'',note:''}
+ ])
+ const erDiagram=`erDiagram
+"会员 账号" ||..o{ ORDER : "下单"
+"会员 账号" {
+ string(36) account PK "主键"
+}
+ORDER {
+ uuid member FK
+ int[] quantities
+}
+`
+ const fromEr=packageFromMermaid(erDiagram)
+ const [member,commercialOrder]=fromEr.data.models
+ assert.equal(member.name,'会员 账号')
+ assert.equal(member.keys.pk,'account')
+ assert.equal(member.fields[0].length,36)
+ assert.deepEqual(commercialOrder.fields,[{name:'member',type:'string',many:false},{name:'quantities',type:'int',many:true}])
+ assert.deepEqual(fromEr.data.edges,[{from:member.id,to:commercialOrder.id,kind:1,mult:'0..*',note:'下单'}])
+ assert.throws(()=>packageFromMermaid('flowchart TD\nA --> B'),/第 1 行.*classDiagram/)
+ assert.throws(()=>packageFromMermaid(classDiagram.replace('decimal','UnknownType')),/第 9 行.*UnknownType/)
+ assert.throws(()=>packageFromMermaid('classDiagram\nclass Unclosed {'),/缺少结束花括号/)
 })
 test('project isolation, independent copies, conflict handling and restart',async t=>{
  const folder=mkdtempSync(join(tmpdir(),'studio-'))
