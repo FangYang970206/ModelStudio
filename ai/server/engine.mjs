@@ -47,7 +47,12 @@ type 只能取现有基础类型或 "@有效模型ID"。修改字段名会由服
 批内后续操作引用前序变化后的名称；不允许同批删除模型后再复用 ID。
 `
 const JSON_PROPOSAL_GUIDE = '\n\n## 单次结构化提案输出（服务端没有可用多步工具）\n只输出一个 JSON 对象，顶层仅含 summary 与 operations 两个键。summary 是中文摘要；operations 是 1–200 个严格业务操作，不允许 Markdown 代码块、前后说明或未知键。父草稿存在时只提交增量。不得直接应用。\n只使用授权范围快照。若快照被截断或缺少所需模型，请勿编造字段或依赖。'
-const JSON_ASSISTANT_GUIDE = '\n\n## 单次 JSON 回复\n只输出一个 JSON 对象，顶层恰有 summary、operations、parentProposalId 三个键。问答、分析、计划或待澄清问题：summary 放完整回答，operations 为 []，parentProposalId 为 null。用户要求修改时：summary 是简短的中文草稿摘要，operations 为 1–200 个严格业务操作。只有续改下方待审草稿才填写其 parentProposalId，并在 operations 中提供增量。独立草稿的 parentProposalId 为 null。不要使用 JSON 代码围栏或添加对象外说明。'
+const FALLBACK_ASSISTANT_GUIDE = `
+
+## 回复格式
+- 问答、分析、评审、计划或需要澄清时，直接用 Markdown 回答。可以解释修改建议，只有用户要求起草或修改时才提交操作。
+- 提交草稿时，整条回复只包含一个以 modelstudio-proposal 标记的代码块。块内是一个 JSON 对象，顶层仅含 summary、operations、parentProposalId。summary 是简短中文摘要，operations 是 1–200 个严格业务操作。只有续改下方待审草稿才填其 ID 且只提交增量，独立草稿的 parentProposalId 为 null。
+- 收到校验反馈时，根据原请求、授权模型和反馈修正候选，再提交完整草稿。若缺少必要信息，则具体说明缺少什么并向用户提问。`
 
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value)
 const clone = value => structuredClone(value)
@@ -149,27 +154,40 @@ function messageHistoryContext(row) {
   return json(row.parts_json, []).find(part => part.type === HISTORY_CONTEXT_PART)?.context
 }
 
-function parsePlainResponse(text, automatic) {
+function parsePlainResponse(text) {
   if (typeof text !== 'string') throw new OperationError('模型未返回文本。', { code: 'proposal_protocol' })
   const trimmed = text.trim()
   if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) throw new OperationError('必须只输出一个完整 JSON 对象，不能包含 Markdown 代码块或额外说明。', { code: 'proposal_protocol' })
   let value
   try { value = JSON.parse(trimmed) } catch { throw new OperationError('JSON 语法无效或被截断。', { code: 'proposal_protocol' }) }
   if (!isObject(value)) throw new OperationError('顶层必须是 JSON 对象。', { code: 'proposal_protocol' })
-  if (automatic) {
-    const result = AssistantEnvelopeSchema.safeParse(value)
-    if (!result.success) {
-      const issue = result.error.issues[0]
-      throw new OperationError('JSON 字段不符合回复格式：' + (issue.path.join('.') || '顶层字段'), { code: 'proposal_protocol' })
-    }
-    return result.data
-  }
   if (trimmed.includes('```')) throw new OperationError('不能使用 Markdown 代码块包裹 JSON。', { code: 'proposal_protocol' })
   const keys = Object.keys(value).sort()
   if (keys.length !== 2 || keys[0] !== 'operations' || keys[1] !== 'summary') throw new OperationError('顶层只能包含 summary 与 operations，不能有未知键。', { code: 'proposal_protocol' })
   if (typeof value.summary !== 'string' || !value.summary.trim() || value.summary.length > 1000) throw new OperationError('summary 必须为 1–1000 个字符。', { code: 'proposal_protocol' })
   if (!Array.isArray(value.operations)) throw new OperationError('operations 必须是数组。', { code: 'proposal_protocol' })
   return { summary: value.summary.trim(), operations: value.operations }
+}
+
+function parseAssistantResponse(text) {
+  const trimmed = text.trim()
+  if (!trimmed) throw new OperationError('模型没有返回正文或草稿。', { code: 'empty_response' })
+  const marked = /^```modelstudio-proposal\b/m.test(trimmed)
+  const block = /^```modelstudio-proposal[ \t]*\r?\n([\s\S]+)\r?\n```$/.exec(trimmed)
+  if (marked && !block) throw new OperationError('草稿须是一个完整的 modelstudio-proposal 代码块。', { code: 'proposal_protocol' })
+  // 兼容旧提示生成的完整提案 JSON。普通说明和示例代码仍作为正文处理。
+  const jsonText = block?.[1] ?? trimmed
+  if (!marked && !(trimmed.startsWith('{') && /"operations"\s*:/.test(trimmed) && /"(?:summary|parentProposalId)"\s*:/.test(trimmed))) return { text: trimmed }
+  let value
+  try { value = JSON.parse(jsonText) } catch { throw new OperationError('草稿 JSON 语法无效或被截断。', { code: 'proposal_protocol' }) }
+  const result = AssistantEnvelopeSchema.safeParse(value)
+  if (!result.success) {
+    const path = result.error.issues[0].path.join('.')
+    throw new OperationError('草稿须包含 summary、operations 和 parentProposalId，且各字段类型正确。', { code: 'proposal_protocol', path })
+  }
+  const { summary, operations, parentProposalId } = result.data
+  if (!marked && operations.length === 0 && parentProposalId === null && summary.trim()) return { text: summary.trim() }
+  return { candidate: result.data }
 }
 
 export function createEngine({ db, providers, skills, now = db.now }) {
@@ -429,7 +447,7 @@ export function createEngine({ db, providers, skills, now = db.now }) {
     if (planBits.automatic) lines.push('根据用户本轮意图决定行动。问答、分析、评审或仅要求计划时，按需读取并直接回复，不提交草稿。用户要求创建或修改模型时，按需查询后生成待审草稿。信息不足且无法安全推断时先提问。用户确认应用前不得声称已修改版本。')
     else if (mode === 'agent') lines.push('Agent 可只读查询并生成或修订待审草稿，但本身没有应用权限；待审草稿只通过 propose_changes 或结构化降级路径产生。')
     if (mode === 'agent' && (planBits.toolLoop || planBits.automatic)) lines.push(TOOL_GUIDE)
-    if (mode === 'agent' && planBits.toolLoop) lines.push('提交草稿前先做只读试算；任何工具都不能应用、撤销或修改版本。')
+    if (mode === 'agent' && planBits.toolLoop) lines.push('提交草稿前调用 validate_model。收到错误后，按错误位置和原因查询所需数据、修正操作并重新试算，校验通过再提交。若缺少必要信息，向用户提出具体问题。草稿提交成功后向用户交代主要变化和需要审阅的风险。')
     return lines.join('\n')
   }
   function planRun({ version, mode, input, providerRow, options, capabilities, parent }) {
@@ -458,7 +476,7 @@ export function createEngine({ db, providers, skills, now = db.now }) {
     }
     const fullCap = capabilities?.mode === 'full' && capabilities?.checks?.basic?.status === 'pass'
     const toolLoop = fullCap && capabilities.checks.tool?.status === 'pass' && capabilities.checks.toolResult?.status === 'pass'
-    const structured = fullCap && capabilities.checks.structured?.status === 'pass'
+    const structured = !input.automatic && mode === 'agent' && !toolLoop && fullCap && capabilities.checks.structured?.status === 'pass'
     const stream = options.stream !== false && capabilities?.checks?.stream?.status !== 'unsupported'
     const effective = skills.resolveEffective({ pid: input.pid, vid: input.vid, tid: input.tid })
     const candidates = effective.candidates
@@ -508,7 +526,7 @@ export function createEngine({ db, providers, skills, now = db.now }) {
       scopeLabel, toolLoop, references, automatic: input.automatic,
       capabilityNote: input.automatic ? (toolLoop ? '需要读取时使用查询工具；需要生成草稿时使用 propose_changes。' : '本轮使用下方模型快照。若缺少所需内容，请勿编造字段或依赖。') : capabilityNote
     })
-    if (mode === 'agent' && !toolLoop) system += input.automatic ? JSON_ASSISTANT_GUIDE : JSON_PROPOSAL_GUIDE
+    if (mode === 'agent' && !toolLoop) system += input.automatic ? FALLBACK_ASSISTANT_GUIDE : JSON_PROPOSAL_GUIDE
     for (const entry of loaded.values()) system += '\n' + loadedBlock(entry)
     if (parent) {
       system += input.automatic
@@ -525,17 +543,11 @@ export function createEngine({ db, providers, skills, now = db.now }) {
     const contextBudget = options.contextBudget
     const reserveOutput = options.maxOutputTokens ?? Math.min(2048, Math.max(256, Math.floor(contextBudget * 0.2)))
     if (reserveOutput >= contextBudget - 512) throw new AiError(422, 'context_budget_exceeded', '上下文预算不足以同时保留输入、工具返回和最大输出空间，请调大上下文预算或最大输出。', { details: { contextBudget, reserveOutput } })
-    const softLimit = contextBudget - reserveOutput - 256
+    const repairReserve = input.automatic && !toolLoop ? 256 : 0
+    const softLimit = contextBudget - reserveOutput - 256 - repairReserve
     let used = estimateTokens(system) + estimateTokens(userContent)
     if (used > softLimit) {
       throw new AiError(422, 'context_budget_exceeded', '系统规则、必选/手选技能、父草稿与本轮输入超过上下文预算，请减少技能或附件、缩小请求，或调大上下文预算。', { details: { estimatedTokens: used, softLimit, contextBudget, reserveOutput } })
-    }
-    let digest = null
-    if (!toolLoop) {
-      const remaining = softLimit - used
-      digest = digestSnapshot(base, [...allowed], Math.max(0, remaining * 3 - 100), input.automatic ? input.modelIds : [])
-      system += '\n\n' + digest.text
-      used = estimateTokens(system) + estimateTokens(userContent)
     }
     // 可见历史只取已完成的问答对；工具、提案与中断半截文本不会进入后续上下文。
     const historyRows = db.all("SELECT m.*,r.context_manifest AS run_manifest FROM ai_messages m LEFT JOIN ai_runs r ON r.id=m.run_id WHERE m.thread_id=? ORDER BY m.seq DESC", input.tid)
@@ -557,6 +569,15 @@ export function createEngine({ db, providers, skills, now = db.now }) {
         if (pendingUser.text && assistant) turns.push({ user: pendingUser.text, assistant })
       }
       if (row.role === 'assistant') pendingUser = null
+    }
+    let digest = null
+    if (!toolLoop) {
+      const remaining = softLimit - used
+      const latest = input.automatic ? turns.at(-1) : null
+      const historyReserve = latest ? Math.min(Math.floor(remaining / 4), estimateTokens(latest.user) + estimateTokens(latest.assistant) + 72) : 0
+      digest = digestSnapshot(base, [...allowed], Math.max(0, (remaining - historyReserve) * 3 - 100), input.automatic ? input.modelIds : [])
+      system += '\n\n' + digest.text
+      used = estimateTokens(system) + estimateTokens(userContent)
     }
     const historyBudget = softLimit - used - 64
     const chosen = []
@@ -616,7 +637,7 @@ export function createEngine({ db, providers, skills, now = db.now }) {
       budget: { contextBudget, reserveOutput, softLimit, estimatedTokens: used, dataDigestTruncated: digest?.truncated || false },
       parentProposalId: parent?.id ?? null
     }
-    return { base, allowed, authorization, parentOps, lastMessageSeq: historyRows[0]?.seq ?? 0, references, loaded, effective, candidates, toolLoop, structured, stream, system, messages, userContent, used, softLimit, reserveOutput, contextBudget, manifest, digest }
+    return { base, allowed, authorization, parentOps, lastMessageSeq: historyRows[0]?.seq ?? 0, references, loaded, effective, candidates, toolLoop, structured, stream, system, messages, userContent, used, softLimit: softLimit + repairReserve, reserveOutput, contextBudget, manifest, digest }
   }
 
   // ---------------- 工具 ----------------
@@ -958,7 +979,7 @@ export function createEngine({ db, providers, skills, now = db.now }) {
       case 'load_skill': return '加载技能 ' + result.name + ' 修订 ' + result.revision
       case 'list_skill_resources': return '列出 ' + result.resources.length + ' 个资源'
       case 'read_skill_reference': return '读取 ' + result.path + '：' + result.text.length + ' 字符'
-      case 'validate_model': case 'preview_changes': return '校验通过：' + result.changes.length + ' 项差异，' + result.risks.length + ' 项风险'
+      case 'validate_model': case 'preview_changes': return '校验通过：' + (result.diffSummary.add + result.diffSummary.remove + result.diffSummary.change) + ' 项差异，' + result.risks.length + ' 项风险'
       case 'propose_changes': return '待审草稿 ' + result.proposalId + '：' + result.summary
       default: return '完成'
     }
@@ -1417,52 +1438,63 @@ export function createEngine({ db, providers, skills, now = db.now }) {
 
   // ---------------- 仅文本、结构化降级 ----------------
   async function executeStructured(runtime) {
-    const cloud = runtime.structured
     const automatic = runtime.input.automatic
+    const attempts = automatic ? Math.min(3, runtime.options.maxSteps) : 2
     let lastReason = ''
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const useStructured = attempt === 0 && cloud
-      let messages = runtime.messages
-      if (attempt === 1) {
-        const note = '\n\n上一次输出未通过校验，请重新输出严格合法的 JSON。' + lastReason
-        const remainingBytes = Math.max(0, (runtime.softLimit - runtime.usedTokens) * 3)
-        const message = runtime.messages.at(-1)
-        messages = [...runtime.messages.slice(0, -1), { ...message, content: message.content + truncateUtf8Bytes(note, remainingBytes) }]
-      }
-      let parsed
+    let previousOutput = ''
+    let lastCode = 'proposal_protocol'
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const useStructured = !automatic && attempt === 0 && runtime.structured
+      const messages = attempt === 0 ? runtime.messages : repairMessages(runtime, previousOutput, lastReason)
       try {
         const settings = { ...commonSettings(runtime), messages, timeout: Math.min(runtime.options.timeoutMs, RUN_TTL_MS) }
-        let result
-        if (useStructured) {
-          result = await generateText({ ...settings, output: Output.object({ schema: automatic ? AssistantEnvelopeSchema : ProposalEnvelopeSchema }) })
-          if (result.finishReason === 'length') throw new OperationError('模型输出达到长度限制，提案可能不完整。', { code: 'proposal_protocol' })
-          parsed = result.output
-        } else {
-          result = await generateText(settings)
-          if (result.finishReason === 'length') throw new OperationError('模型输出达到长度限制，提案可能不完整。', { code: 'proposal_protocol' })
-          parsed = parsePlainResponse(result.text || '', automatic)
-        }
-        if (!parsed || typeof parsed !== 'object') throw new OperationError('结构化输出为空。', { code: 'proposal_protocol' })
+        previousOutput = ''
+        const result = await generateText(useStructured ? { ...settings, output: Output.object({ schema: ProposalEnvelopeSchema }) } : settings)
+        previousOutput = result.text || ''
+        if (result.finishReason === 'length') throw new OperationError('模型输出达到长度限制，请缩短回复或拆分修改。', { code: 'output_limit' })
+        let parsed
+        if (automatic) {
+          const reply = parseAssistantResponse(previousOutput)
+          if (reply.text) {
+            await finalizeRun(runtime, { status: 'completed', partsOverride: [{ type: 'text', text: reply.text }] })
+            return syntheticTextResponse(runtime, reply.text)
+          }
+          parsed = reply.candidate
+        } else parsed = useStructured ? result.output : parsePlainResponse(previousOutput)
         const summary = String(parsed.summary || '').trim()
-        if (automatic && parsed.operations.length === 0 && summary && parsed.parentProposalId === null) {
-          await finalizeRun(runtime, { status: 'completed', partsOverride: [{ type: 'text', text: summary }] })
-          return syntheticTextResponse(runtime, summary)
-        }
         if (!summary || summary.length > 1000) throw new OperationError('summary 必须为 1–1000 个字符。', { code: 'proposal_protocol' })
-        if (!Array.isArray(parsed.operations)) throw new OperationError('operations 必须是数组。', { code: 'proposal_protocol' })
         await createProposalRecord(runtime, { summary, operations: parsed.operations, parentArg: parsed.parentProposalId })
         const text = '已生成待审草稿「' + summary + '」。本轮尚未写入版本，请查看差异、风险与只读预览，再由你决定应用到当前版本或新版本。'
         await finalizeRun(runtime, { status: 'completed', partsOverride: [{ type: 'text', text }] })
         return syntheticTextResponse(runtime, text)
       } catch (error) {
-        if (error instanceof OperationError) { lastReason = error.message; continue }
-        if (isProtocolSDKError(error)) { lastReason = '模型输出不是符合 schema 的完整 JSON 对象。'; continue }
-        throw await failWithSafeError(runtime, error)
+        if (error instanceof OperationError) {
+          lastCode = error.code
+          lastReason = [error.opIndex !== null ? '第 ' + (error.opIndex + 1) + ' 个操作' : '', error.path, error.message].filter(Boolean).join(' · ')
+        } else if (isProtocolSDKError(error)) {
+          lastCode = 'proposal_protocol'
+          lastReason = '模型输出未形成完整回复，请按回复格式重新生成。'
+        } else throw await failWithSafeError(runtime, error)
       }
     }
-    const text = '未能生成通过严格校验的变更提案：' + lastReason + ' 未创建任何草稿，也没有修改版本。请补充要求或重试；本次没有可应用卡片。'
-    await finalizeRun(runtime, { status: 'completed', errorCode: 'proposal_rejected', errorMessage: text, partsOverride: [{ type: 'text', text }] })
+    const incomplete = automatic && ['empty_response', 'output_limit'].includes(lastCode)
+    const text = incomplete ? lastReason : '草稿未通过校验。' + lastReason + ' 未创建任何草稿。'
+    await finalizeRun(runtime, { status: 'completed', errorCode: incomplete ? lastCode : 'proposal_rejected', errorMessage: text, partsOverride: [{ type: 'text', text }] })
     return syntheticTextResponse(runtime, text)
+  }
+
+  function repairMessages(runtime, previousOutput, reason) {
+    const automatic = runtime.input.automatic
+    const instruction = automatic
+      ? '按原请求修正上一次输出。草稿须重新提交完整代码块；如果只能澄清，请直接提问。'
+      : '上一次输出未通过校验，请重新输出严格合法的 JSON。'
+    const budget = Math.max(0, runtime.softLimit - runtime.usedTokens - 20) * 3
+    const note = truncateUtf8Bytes(instruction + '\n校验反馈：' + reason, budget)
+    if (!note) return runtime.messages
+    const candidate = automatic ? truncateUtf8Bytes(previousOutput, budget - Buffer.byteLength(note)) : ''
+    if (candidate) return [...runtime.messages, { role: 'assistant', content: candidate }, { role: 'user', content: note }]
+    const message = runtime.messages.at(-1)
+    return [...runtime.messages.slice(0, -1), { ...message, content: message.content + '\n\n' + note }]
   }
   function isProtocolSDKError(error) {
     const name = String(error?.name || '')

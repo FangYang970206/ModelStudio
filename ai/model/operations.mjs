@@ -90,8 +90,9 @@ export const ProposalEnvelopeSchema = z.object({
 }).strict()
 export const AssistantEnvelopeSchema = z.object({
   summary: z.string().min(1).max(12000),
-  operations: z.array(operationsSchema).max(MAX_OPERATIONS),
-  parentProposalId: z.string().max(100).nullable()
+  // 草稿统一走 buildProposal，以便返回具体的操作位置和业务校验错误。
+  operations: z.array(z.unknown()).max(MAX_OPERATIONS),
+  parentProposalId: z.string().max(100).regex(/^prop_[a-f0-9]+$/).nullable()
 }).strict()
 
 /**

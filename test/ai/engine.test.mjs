@@ -22,7 +22,7 @@ test('统一助手在无工具时可答复、生成独立草稿或续改父草�
     const provider = await session.createProvider({}, null)
     const thread = await session.createThread(provider)
     async function run(requestId, text, output, parentProposalId = null) {
-      session.fake.enqueue({ text: JSON.stringify(output) })
+      session.fake.enqueue({ text: typeof output === 'string' ? output : JSON.stringify(output) })
       const result = await session.startRun(thread.id, session.runBody(provider, requestId, {
         mode: undefined, scope: undefined, text, parentProposalId
       }))
@@ -32,12 +32,14 @@ test('统一助手在无工具时可答复、生成独立草稿或续改父草�
       assert.equal(detail.errorCode, null)
       return { result, detail }
     }
-    const reply = await run('auto-answer-001', '先说明 @Intent 的结构。', {
-      summary: '可以先查看它的字段与索引。', operations: [], parentProposalId: null
-    })
+    const reply = await run('auto-answer-001', '先说明 @Intent 的结构。', '可以先查看它的字段与索引。')
     assert.match(reply.result.text, /可以先查看它的字段与索引/)
     assert.deepEqual(reply.detail.proposalIds, [])
     assert.equal(reply.detail.historyScope.scope, 'version')
+
+    const followup = await run('auto-answer-002', '上一轮说了什么？', '上一轮建议查看字段与索引。')
+    assert.deepEqual(followup.detail.proposalIds, [])
+    assert.ok(session.fake.requests.at(-1).body.messages.some(message => message.role === 'assistant' && message.content === '可以先查看它的字段与索引。'))
 
     const first = await run('auto-draft-001', '为 @Intent 增加优先级字段。', {
       summary: '优先级', operations: [sampleOperations[0]], parentProposalId: null
@@ -59,6 +61,64 @@ test('统一助手在无工具时可答复、生成独立草稿或续改父草�
     assert.deepEqual(draft.operations.map(operation => operation.field.name), ['note'])
     assert.equal((await (await fetch(session.base + '/api/projects/1/versions/1')).json()).revision, 1)
   } finally { await session.close() }
+})
+
+test('无工具时将候选草稿与校验失败位置反馈给模型，修正后才创建草稿', async t => {
+  const session = await launchAi({ fake: { noTools: true } })
+  t.after(() => session.close())
+  const provider = await session.createProvider({}, 'full')
+  const thread = await session.createThread(provider)
+  const draft = operations => '```modelstudio-proposal\n' + JSON.stringify({ summary: '增加字段和索引', operations, parentProposalId: null }) + '\n```'
+  const invalid = draft([sampleOperations[0], { ...sampleOperations[1], columns: ['missingColumn'] }])
+  session.fake.enqueue({ text: invalid }, { text: draft(sampleOperations) })
+  const result = await session.startRun(thread.id, session.runBody(provider, 'auto-repair-001', { mode: undefined, scope: undefined }))
+  assert.equal(result.status, 200)
+  const run = (await session.apiV('/runs/' + result.runId)).value.run
+  assert.equal(run.errorCode, null)
+  const correction = session.fake.requests.at(-1).body
+  assert.equal(correction.response_format, undefined)
+  assert.equal(correction.messages.at(-2).role, 'assistant')
+  assert.equal(correction.messages.at(-2).content, invalid)
+  assert.match(correction.messages.at(-1).content, /第 2 个操作 · columns · 索引列不可用/)
+  assert.equal(run.proposalIds.length, 1)
+  const { proposal } = (await session.apiV('/proposals/' + run.proposalIds[0])).value
+  assert.deepEqual(proposal.operations, sampleOperations)
+
+  const before = session.fake.requests.length
+  session.fake.enqueue({ text: invalid }, { text: invalid }, { text: invalid })
+  const failure = await session.startRun(thread.id, session.runBody(provider, 'auto-repair-002', { mode: undefined, scope: undefined }))
+  const failedRun = (await session.apiV('/runs/' + failure.runId)).value.run
+  assert.equal(failedRun.errorCode, 'proposal_rejected')
+  assert.deepEqual(failedRun.proposalIds, [])
+  assert.equal(session.fake.requests.length - before, 3)
+  assert.equal((await (await fetch(session.base + '/api/projects/1/versions/1')).json()).revision, 1)
+})
+
+test('多步工具校验返回错误再试算，选定范围校验成功后可以提交', async t => {
+  const session = await launchAi()
+  t.after(() => session.close())
+  const provider = await session.createProvider()
+  const thread = await session.createThread(provider)
+  const validate = operations => ({ toolCalls: [{ name: 'validate_model', arguments: { operations } }] })
+  session.fake.enqueue(
+    validate([sampleOperations[0], { ...sampleOperations[1], columns: ['missingColumn'] }]),
+    validate(sampleOperations),
+    proposeTool(),
+    { text: '修正了索引列，草稿已通过校验。' }
+  )
+  const callStart = session.fake.requests.length
+  const result = await session.startRun(thread.id, session.runBody(provider, 'tool-repair-001'))
+  const calls = session.fake.requests.slice(callStart)
+  const lastToolResult = index => JSON.parse(calls[index].body.messages.filter(message => message.role === 'tool').at(-1).content)
+  assert.equal(lastToolResult(1).error.opIndex, 1)
+  const success = lastToolResult(2)
+  assert.equal(success.ok, true)
+  assert.ok(success.diffSummary.add > 0)
+  assert.equal(success.changes, undefined)
+  assert.match(events(result.text).filter(event => event.type === 'text-delta').map(event => event.delta).join(''), /修正了索引列/)
+  const run = (await session.apiV('/runs/' + result.runId)).value.run
+  assert.equal(run.proposalIds.length, 1)
+  assert.equal((await (await fetch(session.base + '/api/projects/1/versions/1')).json()).revision, 1)
 })
 
 test('Agent 多步工具草稿：流式、历史持久化、重复请求、应用、幂等与撤销', async () => {
@@ -340,7 +400,7 @@ test('无多步工具时优先结构化单次提案；不支持结构化时严�
     plainSession.fake.enqueue({ text: '先解释而不是 JSON。' }, { text: '```json\n{"summary":"不允许代码块","operations":[]}\n```' })
     const rejected = await plainSession.startRun(rejectedThread.id, plainSession.runBody(correctionProvider, 'req-plain-reject-1'))
     assert.equal(rejected.status, 200)
-    assert.equal(events(rejected.text).some(event => event.type === 'text-delta' && event.delta.includes('未能生成通过严格校验')), true)
+    assert.equal(events(rejected.text).some(event => event.type === 'text-delta' && event.delta.includes('草稿未通过校验')), true)
     const rejectedRun = (await plainSession.apiV('/runs/' + rejected.runId)).value.run
     assert.equal(rejectedRun.status, 'completed')
     assert.equal(rejectedRun.errorCode, 'proposal_rejected')

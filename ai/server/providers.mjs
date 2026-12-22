@@ -391,8 +391,8 @@ export function createProviderService(db, { env = process.env, dataDir = '' } = 
       const detail = await fn()
       return { status: 'pass', latencyMs: Date.now() - started, detail: detail || null }
     } catch (error) {
-      if (process.env.MODELSTUDIO_AI_DEBUG === '1') console.error('AI capability check debug', { name: error?.name, message: error?.message, statusCode: error?.statusCode, cause: error?.cause?.message, lastError: error?.lastError?.message, lastStatus: error?.lastError?.statusCode })
       const mapped = upstreamError(error)
+      if (process.env.MODELSTUDIO_AI_DEBUG === '1') console.error('AI capability check failed', mapped.code)
       const status = Number(error?.statusCode || error?.status)
       const unsupported = /response_format|json_schema|structured|tool|function.?call|not supported|unsupported|不支持/i.test(String(error?.message || '')) && (status === 400 || status === 422 || status === 404 || status === 501)
       return {
@@ -414,7 +414,7 @@ export function createProviderService(db, { env = process.env, dataDir = '' } = 
       ...extra
     }
   }
-  const probeOutputBudget = client => Math.min(client.options.maxOutputTokens ?? 1024, 1024)
+  const probeOutputBudget = client => Math.min(client.options.maxOutputTokens ?? 4096, 4096)
 
   async function test(id, input = {}) {
     const target = requireRow(id)
@@ -461,7 +461,7 @@ export function createProviderService(db, { env = process.env, dataDir = '' } = 
       checks.tool = await runCheck(async () => {
         return callWithClient(target, modelId, async client => {
           const result = await generateText(callSettings(client, {
-            prompt: '请调用 capability_echo 工具，参数 token 为 ping。', tools: testTool(), stopWhen: stepCountIs(1)
+            prompt: '请调用 capability_echo 工具，参数 token 为 ping。', tools: testTool(), stopWhen: stepCountIs(1), maxOutputTokens: probeOutputBudget(client)
           }))
           const calls = result.steps.flatMap(step => step.toolCalls || [])
           const call = calls.find(item => item.toolName === 'capability_echo')
@@ -473,11 +473,11 @@ export function createProviderService(db, { env = process.env, dataDir = '' } = 
         return callWithClient(target, modelId, async client => {
           const result = await generateText(callSettings(client, {
             prompt: '先调用 capability_echo 工具，token 为 ping；收到工具结果后只回答 TOOL_OK。',
-            tools: testTool(), stopWhen: stepCountIs(3)
+            tools: testTool(), stopWhen: stepCountIs(3), maxOutputTokens: probeOutputBudget(client)
           }))
           const results = result.steps.flatMap(step => step.toolResults || [])
           const finalText = result.steps.length >= 2 ? String(result.text || '') : ''
-          if (!results.some(item => item.toolName === 'capability_echo') || !finalText.trim()) throw Object.assign(new Error('tool result was not followed by a next step'), { statusCode: 422 })
+          if (!results.some(item => item.toolName === 'capability_echo' && item.output?.echoed === 'ping') || !/\bTOOL_OK\b/.test(finalText)) throw Object.assign(new Error('tool result was not followed by the expected reply'), { statusCode: 422 })
           return { steps: result.steps.length }
         })
       })

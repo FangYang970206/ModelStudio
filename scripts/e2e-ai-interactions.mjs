@@ -38,10 +38,9 @@ try {
     await page.locator('.stopBtn').waitFor({ state: 'hidden' })
   }
   const input = page.locator('.composerInput')
-  const send = async ({ text, confirm = false } = {}) => {
+  const send = async ({ text } = {}) => {
     if (text) await input.fill(text)
     await page.getByRole('button', { name: '发送消息' }).click()
-    if (confirm) await page.getByRole('button', { name: '确认并发送' }).click()
   }
   const showChanges = async () => {
     await page.getByRole('button', { name: '历史', exact: true }).click()
@@ -77,7 +76,7 @@ try {
     element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true }))
     element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
   })
-  assert.equal(await page.locator('.sendConfirm').count(), 0)
+  assert.equal(await page.getByRole('dialog', { name: '确认发送给模型服务' }).count(), 0)
   assert.equal(posts().length, requestCount)
   assert.match(await input.inputValue(), /PLAN_HISTORY_SENTINEL/)
   const filePicker = page.waitForEvent('filechooser')
@@ -97,7 +96,7 @@ try {
   assert.equal(await page.locator('.attachChip').count(), 5)
   await page.getByRole('button', { name: '移除附件 temporary.csv' }).click()
   session.fake.enqueue({ text: '先增加优先级，再建立联合索引。' })
-  await send({ confirm: true })
+  await input.press('Enter')
   await waitForRun('先增加优先级，再建立联合索引。')
   const requestText = JSON.stringify(posts().at(-1).body.messages)
   for (const content of ['SELECT 1;', 'enabled: true', 'FROM scratch', '中文 GBK']) assert.ok(requestText.includes(content), content)
@@ -232,8 +231,8 @@ try {
   await page.getByRole('button', { name: 'another-model' }).click()
   assert.match(await page.getByRole('button', { name: '选择模型', exact: true }).innerText(), /another-model/)
   assert.equal(await input.inputValue(), '切换服务后的输入')
-  session.fake.enqueue({ text: JSON.stringify({ summary: '已由第二服务回答。', operations: [], parentProposalId: null }) })
-  await send({ confirm: true })
+  session.fake.enqueue({ text: '已由第二服务回答。' })
+  await input.press('Enter')
   await waitForRun('已由第二服务回答。')
   assert.equal(posts().at(-1).body.model, 'another-model')
   assert.equal(posts().at(-1).headers.authorization, 'Bearer synthetic-company-key')
@@ -297,14 +296,13 @@ try {
   await page.getByRole('button', { name: '历史', exact: true }).click()
   await page.getByRole('button', { name: /^旧会话引用/ }).click()
   await page.getByText('旧会话只读取了 Intent。').waitFor()
-  const beforeConsent = posts().length
+  const beforeSend = posts().length
+  session.fake.enqueue({ text: '已查看这个版本的设计。' })
   await send({ text: '查看这个版本的设计。' })
-  const consent = page.getByRole('dialog', { name: '确认发送给模型服务' })
-  await consent.getByText('当前版本的模型和关系').waitFor()
-  assert.equal(posts().length, beforeConsent)
-  await consent.getByRole('button', { name: '取消' }).click()
-  assert.equal(await input.inputValue(), '查看这个版本的设计。')
-  note('旧会话首次改为访问当前版本前需要确认')
+  await waitForRun('已查看这个版本的设计。')
+  assert.equal(await page.getByRole('dialog', { name: '确认发送给模型服务' }).count(), 0)
+  assert.equal(posts().length, beforeSend + 1)
+  note('新建会话、切换服务和打开旧会话后均可直接发送')
   assert.deepEqual(result.browserErrors, [])
   result.passed = true
 } catch (error) {

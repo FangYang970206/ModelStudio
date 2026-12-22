@@ -4,7 +4,7 @@ import {
 } from '@assistant-ui/react'
 import { apiA, apiV, streamRun, displayPartsFromUIMessage, errorText } from './api.js'
 import {
-  Icon, Markdown, CopyButton, Loading, Empty, TOOL_LABEL, safeHost, formatTime, formatBytes
+  Icon, Markdown, CopyButton, Loading, Empty, TOOL_LABEL, formatTime, formatBytes
 } from './ui.jsx'
 import { ProvidersPanel, SkillsPanel } from './Settings.jsx'
 import { ProposalCard, PreviewOverlay } from './proposals.jsx'
@@ -108,7 +108,6 @@ function MessageView({ raw, snapshot, run, proposals, running, onEdit, onRegener
         })}
         {streaming ? <div className="streamingLine" role="status"><span className="typingDots"><i /><i /><i /></span>{(raw.parts || []).some(part => part.type === 'text') ? '生成中…' : '思考中…'}</div> : null}
       </>}
-      {!streaming && !isUser && run?.status === 'completed' && run.errorCode === 'proposal_rejected' ? <div className="notice warn"><Icon name="alert" size={14} />输出未通过校验，未生成草稿。</div> : null}
       {!isUser && proposals?.length ? <div className="proposalStack">{proposals.map(proposal => <ProposalCard key={proposal.id} proposal={proposal} snapshot={snapshot} busy={running || onApplyBusy === proposal.id} suggestedVersionName={suggestedVersionName} onPreview={onPreview} onApply={onApply} onDiscard={onDiscard} onContinue={parentProposalId === proposal.id ? onContinueProposal : undefined} />)}</div> : null}
     </div>
     {!editing && !streaming ? <div className="msgActions">
@@ -403,32 +402,6 @@ function ApplyBanner({ result, snapshot, onUndo, onReturn, onContinue, onRestore
   </div>
 }
 
-function ConfirmSendModal({ pending, snapshot, providers, onCancel, onConfirm }) {
-  if (!pending) return null
-  const { payload } = pending
-  const provider = providers.find(item => item.id === payload.providerId)
-  const selected = payload.modelIds.map(id => snapshot.modelCatalog.find(model => model.id === id)?.name || id)
-  return <Modal label="确认发送给模型服务" className="sendConfirm" onClose={onCancel}>
-    <div className="modalHead">
-      <div className="modalIcon"><Icon name="shield" size={18} /></div>
-      <div><h3 id="sendConfirmTitle">确认发送给模型服务</h3><small>{snapshot.versionName} · 修订 {snapshot.revision}</small></div>
-    </div>
-    <div className="sendConfirmBody">
-      <dl>
-        <div><dt>服务</dt><dd>{provider?.name || '模型服务'}<small>{provider ? safeHost(provider.baseUrl) : ''}</small></dd></div>
-        <div><dt>模型</dt><dd>{payload.model}</dd></div>
-        <div><dt>模型数据</dt><dd>当前版本的模型和关系{selected.length ? <small>本轮引用 {selected.map(name => '@' + name).join('、')}</small> : null}</dd></div>
-        {payload.skillIds.length || payload.attachments.length ? <div><dt>附加</dt><dd>{payload.skillIds.map(id => '/' + (pending.skillNames?.[id] || id)).join('、')}{payload.skillIds.length && payload.attachments.length ? ' · ' : ''}{payload.attachments.map(item => item.name).join('、')}</dd></div> : null}
-      </dl>
-      <p className="confirmText">模型服务会收到消息和所需的建模数据。草稿由你确认后应用。{provider?.baseUrl?.startsWith('http://') ? '当前连接使用 HTTP。' : ''}</p>
-    </div>
-    <div className="modalActions">
-      <button type="button" className="ghostBtn" onClick={onCancel}>取消</button>
-      <button type="button" className="primaryBtn" onClick={onConfirm}>确认并发送</button>
-    </div>
-  </Modal>
-}
-
 export default function AIApp() {
   const bridge = getBridge()
   const initial = useMemo(() => bridge?.readSelection?.() || EMPTY_SNAP, [bridge])
@@ -444,7 +417,7 @@ export default function AIApp() {
   const [effective, setEffective] = useState({ skills: [], disabled: [] }), [changes, setChanges] = useState({ items: [], currentRevision: 0 })
   const [running, setRunning] = useState(false), [stopping, setStopping] = useState(false), [resumedRunId, setResumedRunId] = useState(null)
   const [errorTextValue, setErrorTextValue] = useState(''), [uiError, setUiError] = useState(null), [notice, setNotice] = useState('')
-  const [previewProposal, setPreviewProposal] = useState(null), [confirmSend, setConfirmSend] = useState(null)
+  const [previewProposal, setPreviewProposal] = useState(null)
   const [applyResult, setApplyResult] = useState(null), [busyProposal, setBusyProposal] = useState(null), [applyBusy, setApplyBusy] = useState(false), [restoreOffer, setRestoreOffer] = useState(null)
   const [showNewIndicator, setShowNewIndicator] = useState(false)
   const [renameTarget, setRenameTarget] = useState(null), [renameValue, setRenameValue] = useState(''), [deleteTarget, setDeleteTarget] = useState(null)
@@ -491,7 +464,7 @@ export default function AIApp() {
     setMessages([]); messagesRef.current = []; prevMessageCountRef.current = 0
     setRunsById({}); runsByIdRef.current = {}
     setProposals({}); proposalsRef.current = {}
-    setResumedRunId(null); setPreviewProposal(null); setConfirmSend(null); setShowNewIndicator(false)
+    setResumedRunId(null); setPreviewProposal(null); setShowNewIndicator(false)
   }, [])
 
   const startEmptyContext = useCallback(message => {
@@ -886,14 +859,6 @@ export default function AIApp() {
     }
   }
 
-  async function sendWithConsent(payload) {
-    const tid = activeThreadIdRef.current
-    const hasVersionConsent = tid && Object.values(runsByIdRef.current).some(run => run.threadId === tid &&
-      run.historyScope?.scope === 'version' && run.historyScope.providerId === payload.providerId && run.historyScope.model === payload.model)
-    if (hasVersionConsent) return executeSend(payload)
-    setConfirmSend({ payload, skillNames: Object.fromEntries((effectiveRef.current.skills || []).map(skill => [skill.id, skill.name])) })
-  }
-
   async function branchSend(sourceMessageId, text) {
     if (runningRef.current || attachmentReadRef.current) return
     const provider = providersRef.current.find(item => item.id === activeProviderIdRef.current)
@@ -904,7 +869,7 @@ export default function AIApp() {
     try { captured = await bridge.flushAndCapture() } catch (error) { setUiError({ message: '发送前需要完成保存：' + errorText(error) }); return }
     if (attachmentReadRef.current) return
     const payload = buildPayload(text, captured.revision, { branchFromMessageId: sourceMessageId })
-    await sendWithConsent(payload)
+    await executeSend(payload)
   }
 
   async function requestSend(text) {
@@ -932,7 +897,7 @@ export default function AIApp() {
     if (activeThreadIdRef.current && active?.model === payload.model) {
       payload.parentProposalId = latestPending(proposalsRef.current, activeThreadIdRef.current, captured.revision)?.id ?? null
     }
-    await sendWithConsent(payload)
+    await executeSend(payload)
   }
   sendHandlerRef.current = requestSend
 
@@ -1008,16 +973,6 @@ export default function AIApp() {
         if (tid) { refreshThreadsFor(s, epochRef.current); refreshEffectiveFor(s, tid, epochRef.current) }
       }
     }
-  }
-
-  async function confirmAndSend() {
-    const pending = confirmSend; if (!pending) return
-    setConfirmSend(null)
-    await executeSend(pending.payload)
-  }
-  function cancelConfirmedSend() {
-    const pending = confirmSend; setConfirmSend(null)
-    restoreDraftIfEmpty(pending?.payload?.text || '')
   }
 
   function updateProposalState(id, value) { setProposals(previous => ({ ...previous, [id]: value })) }
@@ -1140,7 +1095,7 @@ export default function AIApp() {
       if (activeThreadIdRef.current) {
         const payload = buildPayload(text, newSnap.revision)
         payload.parentProposalId = null
-        await sendWithConsent(payload)
+        await executeSend(payload)
       } else { composerApiRef.current?.setText(text) }
     } catch (error) { setUiError({ message: '刷新后重新生成失败：' + errorText(error) }) }
   }
@@ -1259,7 +1214,6 @@ export default function AIApp() {
             <div className="settingsScroll">{settingsTab === 'providers' ? <ProvidersPanel notify={handleSettingsChange} /> : <SkillsPanel key={skillsRefreshKey + ':' + snap.projectId + ':' + snap.versionId + ':' + (activeThreadId || '')} snapshot={snap} activeThreadId={activeThreadId} notify={handleSettingsChange} />}</div>
           </div>}
       {previewProposal ? <PreviewOverlay proposal={previewProposal} onClose={() => setPreviewProposal(null)} onLocateOriginal={(id, diagram) => { if (!bridge.locateModel?.(id, diagram)) { flash('当前版本中已没有此对象。'); return } setPreviewProposal(null) }} /> : null}
-      {confirmSend ? <ConfirmSendModal pending={confirmSend} snapshot={snap} providers={providers} onCancel={cancelConfirmedSend} onConfirm={confirmAndSend} /> : null}
       {renameTarget ? <Modal label="重命名会话" onClose={() => setRenameTarget(null)}>
         <div className="modalHead"><div><h3>重命名会话</h3></div></div>
         <label>标题<input autoFocus maxLength={100} value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') performRename() }} /></label>
