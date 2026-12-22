@@ -8,6 +8,7 @@ import {
 } from './ui.jsx'
 import { ProvidersPanel, SkillsPanel } from './Settings.jsx'
 import { ProposalCard, PreviewOverlay } from './proposals.jsx'
+import { decodeAttachmentText } from '../model/attachment-text.mjs'
 
 const EMPTY_SNAP = { projectId: 0, versionId: 0, revision: 1, selectedModelId: null, tab: 3, dirty: false, generation: 0, versionName: 'V1', versionNames: [], modelCatalog: [], domains: [], editEpoch: 0 }
 const getBridge = () => window.ModelStudioBridge
@@ -172,7 +173,7 @@ function ModelPicker({ providers, providerId, model, modelOptions, onSelectProvi
 function ComposerBox({
   snapshot, providers, activeProviderId, activeModel, modelOptions, onSelectProvider, onChangeModel,
   selectedSkillIds, setSelectedSkillIds, onOpenSettings,
-  catalog, effective, attachments, setAttachments, addAttachmentFiles, running, stopping, onStop,
+  catalog, effective, attachments, setAttachments, addAttachmentFiles, readingAttachments, running, stopping, onStop,
   composerApiRef, errorTextValue, setErrorTextValue, parentProposal
 }) {
   const aui = useAui()
@@ -293,13 +294,9 @@ function ComposerBox({
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault(); event.stopPropagation()
-      if (!running && composerText.trim()) textareaRef.current?.closest('form')?.requestSubmit()
+      if (!running && !readingAttachments && composerText.trim()) textareaRef.current?.closest('form')?.requestSubmit()
     }
     if (event.key === '/' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's')) event.stopPropagation()
-  }
-  const addFiles = files => {
-    const error = addAttachmentFiles(files)
-    if (error) setErrorTextValue(error)
   }
   const hasChips = selectedSkillIds.length > 0 || attachments.length > 0 || !!parentProposal || !!snapshot.dirty
   return <div className="composerArea">
@@ -311,8 +308,9 @@ function ComposerBox({
         const item = effective.skills?.find(skill => skill.id === id)
         return item ? <span className="ctxChip skillChip" key={id}>/{item.name}{!running ? <button type="button" aria-label={'移除本轮技能 ' + item.name} onClick={() => setSelectedSkillIds(selectedSkillIds.filter(value => value !== id))}>×</button> : null}</span> : null
       })}
-      {attachments.map(item => <span className="ctxChip attachChip" key={item.id}><Icon name="file" size={11} /><span className="clip">{item.name}</span>{!running ? <button type="button" aria-label={'移除附件 ' + item.name} onClick={() => setAttachments(attachments.filter(entry => entry.id !== item.id))}>×</button> : null}</span>)}
+      {attachments.map(item => <span className="ctxChip attachChip" key={item.id} title={item.name}><Icon name="file" size={11} /><span className="clip">{item.name}</span>{!running ? <button type="button" aria-label={'移除附件 ' + item.name} onClick={() => setAttachments(previous => previous.filter(entry => entry.id !== item.id))}>×</button> : null}</span>)}
     </div> : null}
+    {readingAttachments ? <span className="attachmentStatus" role="status">正在读取附件…</span> : null}
     <ComposerPrimitive.Root className="composer">
       {popup ? <div ref={suggestionRef} id="ai-composer-suggestions" className="suggestions" role="listbox" aria-label={popup.type === 'skill' ? '选择技能' : '选择引用模型'}>
         <div className="suggestionsHead">{popup.type === 'skill' ? '技能' : '引用模型'}<span>{items.length ? '↑↓ · Enter' : '无匹配'}</span></div>
@@ -328,8 +326,8 @@ function ComposerBox({
         onKeyDown={onKeyDown} onCompositionStart={() => { composingRef.current = true }} onCompositionEnd={() => { composingRef.current = false; updateCaret() }} onSelect={updateCaret} onKeyUp={updateCaret} onClick={updateCaret} onInput={updateCaret} />
       <div className="composerBar">
         <div className="composerTools">
-          <button type="button" className="iconBtn" disabled={running} title="添加文本附件（最多 3 个，每个 256 KiB）" aria-label="添加附件" onClick={() => fileRef.current?.click()}><Icon name="plus" size={17} /></button>
-          <input ref={fileRef} hidden type="file" multiple accept=".md,.markdown,.txt,.json,.puml,.plantuml" onChange={event => { addFiles(event.target.files); event.target.value = '' }} />
+          <button type="button" className="iconBtn" disabled={running || readingAttachments} title="添加文本附件" aria-label="添加附件" onClick={() => fileRef.current?.click()}><Icon name="plus" size={17} /></button>
+          <input ref={fileRef} hidden type="file" multiple onChange={event => { addAttachmentFiles(event.target.files); event.target.value = '' }} />
           <ModelPicker providers={providers} providerId={activeProviderId} model={activeModel} modelOptions={modelOptions}
             onSelectProvider={onSelectProvider} onChangeModel={onChangeModel} onOpenSettings={onOpenSettings} disabled={running} />
         </div>
@@ -439,6 +437,7 @@ export default function AIApp() {
   const [providers, setProviders] = useState([]), [activeProviderId, setActiveProviderId] = useState(''), [activeModel, setActiveModel] = useState('')
   const [modelOptionsByProvider, setModelOptionsByProvider] = useState({})
   const [selectedSkillIds, setSelectedSkillIds] = useState([]), [attachments, setAttachments] = useState([])
+  const [readingAttachments, setReadingAttachments] = useState(false)
   const [threads, setThreads] = useState([])
   const [activeThreadId, setActiveThreadId] = useState(null), [thread, setThread] = useState(null), [loadingThread, setLoadingThread] = useState(false)
   const [messages, setMessages] = useState([]), [runsById, setRunsById] = useState({}), [proposals, setProposals] = useState({})
@@ -466,6 +465,7 @@ export default function AIApp() {
   const activeModelRef = useRef(activeModel); activeModelRef.current = activeModel
   const selectedSkillIdsRef = useRef(selectedSkillIds); selectedSkillIdsRef.current = selectedSkillIds
   const attachmentsRef = useRef(attachments); attachmentsRef.current = attachments
+  const attachmentReadRef = useRef(null)
   const effectiveRef = useRef(effective); effectiveRef.current = effective
   const viewportRef = useRef(null), atBottomRef = useRef(true), forceScrollRef = useRef(true)
   const composerApiRef = useRef(null), sendHandlerRef = useRef(null), stopRef = useRef(null)
@@ -477,6 +477,13 @@ export default function AIApp() {
     flashTimerRef.current = setTimeout(() => { setNotice(''); flashTimerRef.current = null }, 3600)
   }, [])
   useEffect(() => () => { if (flashTimerRef.current) clearTimeout(flashTimerRef.current) }, [])
+
+  const clearAttachments = useCallback(() => {
+    attachmentReadRef.current = null
+    attachmentsRef.current = []
+    setAttachments([])
+    setReadingAttachments(false)
+  }, [])
 
   const resetThreadState = useCallback(() => {
     setActiveThreadId(null); activeThreadIdRef.current = null
@@ -580,6 +587,7 @@ export default function AIApp() {
         apiV(s, '/threads/' + encodeURIComponent(tid) + '/messages?limit=100')
       ])
       if (epoch !== epochRef.current) return
+      clearAttachments()
       setActiveThreadId(tid); activeThreadIdRef.current = tid
       setThread(threadValue.thread); activeThreadRef.current = threadValue.thread
       setMessages(messagesValue.items || []); messagesRef.current = messagesValue.items || []
@@ -590,7 +598,6 @@ export default function AIApp() {
       if (epoch !== epochRef.current || activeThreadIdRef.current !== tid) return
       const wantedProvider = providersRef.current.find(item => item.id === threadValue.thread.providerId)
       setSelectedSkillIds([]); selectedSkillIdsRef.current = []
-      setAttachments([]); attachmentsRef.current = []
       if (wantedProvider) { setActiveProviderId(wantedProvider.id); activeProviderIdRef.current = wantedProvider.id }
       if (threadValue.thread.model) { setActiveModel(threadValue.thread.model); activeModelRef.current = threadValue.thread.model }
       else if (wantedProvider?.defaultModel) { setActiveModel(wantedProvider.defaultModel); activeModelRef.current = wantedProvider.defaultModel }
@@ -604,7 +611,7 @@ export default function AIApp() {
       setView('chat')
     } catch (error) { if (epoch === epochRef.current) setUiError({ message: errorText(error) }) }
     finally { if (epoch === epochRef.current) setLoadingThread(false) }
-  }, [loadProposalsForRuns, refreshEffectiveFor])
+  }, [clearAttachments, loadProposalsForRuns, refreshEffectiveFor])
 
   useEffect(() => {
     const unsubscribe = bridge.subscribe(setSnap)
@@ -674,12 +681,13 @@ export default function AIApp() {
     setRunning(false); runningRef.current = false; setStopping(false)
     resetThreadState()
     const s = snapRef.current
-    setSelectedSkillIds([]); setAttachments([]); setErrorTextValue(''); setUiError(null); setNotice(''); setView('chat')
+    clearAttachments()
+    setSelectedSkillIds([]); setErrorTextValue(''); setUiError(null); setNotice(''); setView('chat')
     setApplyBusy(false); setBusyProposal(null); setRestoreOffer(null); setRestoreDialog(null)
     setChanges({ items: [], currentRevision: s.revision })
     setApplyResult(previous => previous && previous.projectId === s.projectId && (previous.sourceVersionId === s.versionId || previous.targetVersionId === s.versionId) ? previous : null)
     refreshThreadsFor(s, epoch); refreshEffectiveFor(s, null, epoch); refreshChangesFor(s)
-  }, [snap.projectId, snap.versionId])
+  }, [snap.projectId, snap.versionId, clearAttachments])
 
   const prevRevisionRef = useRef(snap.revision)
   useEffect(() => {
@@ -759,17 +767,31 @@ export default function AIApp() {
 
   useEffect(() => { window.dispatchEvent(new CustomEvent('modelstudio-ai-open')) }, [])
 
-  function addAttachmentFiles(files) {
-    const incoming = [...files]; if (!incoming.length) return ''
-    if (attachmentsRef.current.length + incoming.length > 3) return '每轮最多附加 3 个文本附件。'
+  async function addAttachmentFiles(files) {
+    const incoming = Array.from(files || [])
+    if (!incoming.length || runningRef.current || attachmentReadRef.current) return
+    attachmentReadRef.current = incoming
+    setReadingAttachments(true)
+    setErrorTextValue('')
+    const items = [], failed = []
     for (const file of incoming) {
-      if (!/\.(md|markdown|txt|json|puml|plantuml)$/i.test(file.name)) return '仅支持文本、Markdown、JSON 或 PlantUML 附件：' + file.name
-      if (file.size > 256 * 1024) return '附件「' + file.name + '」超过 256 KiB。'
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        if (attachmentReadRef.current !== incoming) return
+        const content = decodeAttachmentText(bytes)
+        items.push({ id: rid('att'), name: file.name, mime: file.type || 'text/plain', content })
+      } catch {
+        if (attachmentReadRef.current !== incoming) return
+        failed.push(file.name)
+      }
     }
-    Promise.all(incoming.map(async file => ({ id: rid('att'), name: file.name, size: file.size, mime: file.type || 'text/plain', content: await file.text() }))).then(items => {
-      setAttachments(previous => [...previous, ...items].slice(0, 3)); setErrorTextValue('')
-    }).catch(() => setErrorTextValue('无法读取所选附件，请确认它是 UTF-8 文本。'))
-    return ''
+    attachmentReadRef.current = null
+    setReadingAttachments(false)
+    if (items.length) setAttachments(previous => [...previous, ...items])
+    if (failed.length) {
+      const names = failed.slice(0, 3).join('、') + (failed.length > 3 ? ' 等 ' + failed.length + ' 个文件' : '')
+      setErrorTextValue('无法读取为文本：' + names + '。支持 UTF-8、带 BOM 的 UTF-16 和 GBK / GB18030。')
+    }
   }
 
   async function refreshAllAfterProviderChange() {
@@ -818,7 +840,8 @@ export default function AIApp() {
   async function newChat() {
     if (runningRef.current) await stopRun()
     resetThreadState(); setView('chat')
-    setSelectedSkillIds([]); setAttachments([]); setErrorTextValue(''); setUiError(null); setApplyResult(null); setRestoreOffer(null)
+    clearAttachments()
+    setSelectedSkillIds([]); setErrorTextValue(''); setUiError(null); setApplyResult(null); setRestoreOffer(null)
     try { composerApiRef.current?.setText('') } catch {}
     window.dispatchEvent(new CustomEvent('modelstudio-ai-focus-composer'))
   }
@@ -872,19 +895,21 @@ export default function AIApp() {
   }
 
   async function branchSend(sourceMessageId, text) {
-    if (runningRef.current) return
+    if (runningRef.current || attachmentReadRef.current) return
     const provider = providersRef.current.find(item => item.id === activeProviderIdRef.current)
     if (!provider) { setUiError({ message: '请先在设置中添加并选择模型服务。' }); return }
     if (!provider.secretConfigured) { setUiError({ message: '所选服务凭据未配置，请先在设置中补齐。' }); return }
     if (!activeModelRef.current.trim()) { setUiError({ message: '请先填写或选择模型 ID。' }); return }
     let captured
     try { captured = await bridge.flushAndCapture() } catch (error) { setUiError({ message: '发送前需要完成保存：' + errorText(error) }); return }
+    if (attachmentReadRef.current) return
     const payload = buildPayload(text, captured.revision, { branchFromMessageId: sourceMessageId })
     await sendWithConsent(payload)
   }
 
   async function requestSend(text) {
     if (runningRef.current) return
+    if (attachmentReadRef.current) { restoreDraftIfEmpty(text); return }
     if (!text || !text.trim()) return
     const provider = providersRef.current.find(item => item.id === activeProviderIdRef.current)
     if (!provider) { setErrorTextValue('请先在设置中添加并选择模型服务。'); restoreDraftIfEmpty(text); return }
@@ -894,6 +919,7 @@ export default function AIApp() {
     let captured
     try { captured = await bridge.flushAndCapture() }
     catch (error) { setErrorTextValue('保存尚未完成：' + errorText(error)); restoreDraftIfEmpty(text); return }
+    if (attachmentReadRef.current) { restoreDraftIfEmpty(text); return }
     if (captured.projectId !== snapRef.current.projectId || captured.versionId !== snapRef.current.versionId || captured.generation !== snapRef.current.generation) {
       setErrorTextValue('项目或版本已切换，请重新发送。'); restoreDraftIfEmpty(text); return
     }
@@ -1122,7 +1148,7 @@ export default function AIApp() {
   const runtime = useExternalStoreRuntime({
     messages,
     isRunning: running,
-    isSendDisabled: running,
+    isSendDisabled: running || readingAttachments,
     convertMessage: message => ({
       id: message.id, role: message.role, content: messagesText(message.parts),
       createdAt: message.createdAt ? new Date(message.createdAt) : undefined,
@@ -1218,7 +1244,7 @@ export default function AIApp() {
             parentProposal={parentProposal} onOpenSettings={() => openSettings('providers')}
             selectedSkillIds={selectedSkillIds} setSelectedSkillIds={value => { setSelectedSkillIds(value); selectedSkillIdsRef.current = value }}
             catalog={snap.modelCatalog || []} effective={effective}
-            attachments={attachments} setAttachments={setAttachments} addAttachmentFiles={addAttachmentFiles}
+            attachments={attachments} setAttachments={setAttachments} addAttachmentFiles={addAttachmentFiles} readingAttachments={readingAttachments}
             running={running} stopping={stopping} onStop={stopRun}
             composerApiRef={composerApiRef} errorTextValue={errorTextValue} setErrorTextValue={setErrorTextValue}
           />

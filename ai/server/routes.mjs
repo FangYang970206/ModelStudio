@@ -5,11 +5,13 @@ import { Readable } from 'node:stream'
 import Busboy from 'busboy'
 import { createAiDb, migrateAi } from './db.mjs'
 import { AiError, errorBody } from './errors.mjs'
-import { createProviderService } from './providers.mjs'
+import { createProviderService, MAX_CONTEXT_BUDGET } from './providers.mjs'
 import { createSkillService, SKILL_LIMITS } from './skills.mjs'
 import { createEngine } from './engine.mjs'
 
 const JSON_LIMIT = 2 * 1024 * 1024
+// 包含最大上下文估算的每 token 3 字节、JSON 转义开销和请求元数据。
+const RUN_JSON_LIMIT = JSON_LIMIT + MAX_CONTEXT_BUDGET * 3 * 6
 const MIB = 1024 * 1024
 
 async function readJsonBody(req, limit = JSON_LIMIT) {
@@ -17,9 +19,12 @@ async function readJsonBody(req, limit = JSON_LIMIT) {
   if (type !== 'application/json') throw new AiError(415, 'unsupported_media_type', '请提交 application/json 请求。')
   const chunks = []
   let size = 0
-  for await (const chunk of req) {
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length
-    if (size > limit) throw new AiError(413, 'payload_too_large', '请求体超过大小限制。')
+    if (size > limit) {
+      req.resume()
+      throw new AiError(413, 'payload_too_large', '请求体超过大小限制。')
+    }
     chunks.push(chunk)
   }
   if (!size) return {}
@@ -333,7 +338,7 @@ export function createAiService({ sql, root, dataDir, env = process.env, now = (
         }
         if (seg[2] === 'runs' && seg.length === 3) {
           if (method === 'POST') {
-            const body = await readJsonBody(req, JSON_LIMIT)
+            const body = await readJsonBody(req, RUN_JSON_LIMIT)
             const abort = new AbortController()
             const onClose = () => {
               if (process.env.MODELSTUDIO_AI_DEBUG === '1') console.error('AI http close', { writableEnded: res.writableEnded, destroyed: res.destroyed, finished: res.writableFinished })

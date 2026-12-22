@@ -54,10 +54,6 @@ try {
   assert.equal(await page.locator('.quickPrompts, .modeSelect, .scopePill').count(), 0)
   assert.equal(await page.getByRole('button', { name: '引用模型', exact: true }).count(), 0)
   assert.equal(await page.getByRole('button', { name: '选择技能', exact: true }).count(), 0)
-  const filePicker = page.waitForEvent('filechooser')
-  await page.getByRole('button', { name: '添加附件' }).click()
-  await (await filePicker).setFiles({ name: 'test.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic attachment') })
-  await page.getByRole('button', { name: '移除附件 test.txt' }).click()
   await input.pressSequentially('看看@')
   const options = page.getByRole('listbox', { name: '选择引用模型' }).getByRole('option')
   await options.nth(1).waitFor()
@@ -84,9 +80,33 @@ try {
   assert.equal(await page.locator('.sendConfirm').count(), 0)
   assert.equal(posts().length, requestCount)
   assert.match(await input.inputValue(), /PLAN_HISTORY_SENTINEL/)
+  const filePicker = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: '添加附件' }).click()
+  const chooser = await filePicker
+  assert.equal(await chooser.element().getAttribute('accept'), null)
+  const textFiles = [
+    { name: 'schema.sql', buffer: Buffer.from('SELECT 1;') },
+    { name: 'settings.yaml', buffer: Buffer.from('enabled: true') },
+    { name: 'Dockerfile', buffer: Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('FROM scratch\n中文', 'utf16le')]) },
+    { name: 'requirements.custom', buffer: Buffer.from([0xd6, 0xd0, 0xce, 0xc4, 0x20, 0x47, 0x42, 0x4b]) },
+    { name: 'temporary.csv', buffer: Buffer.from('REMOVED_ATTACHMENT_SENTINEL') }
+  ]
+  await chooser.setFiles([...textFiles, { name: 'fake.txt', buffer: Buffer.from([0, 1, 2]) }]
+    .map(file => ({ ...file, mimeType: 'application/octet-stream' })))
+  await page.locator('.composerError').getByText(/无法读取为文本：fake.txt/).waitFor()
+  assert.equal(await page.locator('.attachChip').count(), 5)
+  await page.getByRole('button', { name: '移除附件 temporary.csv' }).click()
   session.fake.enqueue({ text: '先增加优先级，再建立联合索引。' })
   await send({ confirm: true })
   await waitForRun('先增加优先级，再建立联合索引。')
+  const requestText = JSON.stringify(posts().at(-1).body.messages)
+  for (const content of ['SELECT 1;', 'enabled: true', 'FROM scratch', '中文 GBK']) assert.ok(requestText.includes(content), content)
+  assert.doesNotMatch(requestText, /REMOVED_ATTACHMENT_SENTINEL|fake\.txt/)
+  const historyAttachment = page.locator('.attachmentView').filter({ hasText: 'Dockerfile' })
+  await historyAttachment.locator('summary').click()
+  assert.match(await historyAttachment.locator('pre').innerText(), /FROM scratch\n中文/)
+  for (const { name } of textFiles.slice(0, 4)) await page.getByRole('button', { name: '移除附件 ' + name }).click()
+  note('混选文本和二进制文件时保留可读附件，UTF-8、UTF-16、GBK 正文进入所选模型并可展开查看')
   assert.equal(await page.locator('.proposalCard').count(), 0)
   note('方向键和 Enter 选择引用，消息不提前发送，输入区不显示引用标签，计划正常回答')
 
@@ -220,6 +240,12 @@ try {
   assert.doesNotMatch(JSON.stringify(posts().at(-1).body.messages), /PLAN_HISTORY_SENTINEL/)
   note('重开会话不会恢复历史引用，HTTP 可直接保存并使用 API Key，模型菜单可切换服务和型号')
 
+  const narrowFiles = Array.from({ length: 12 }, (_, i) => ({
+    name: `build-output-from-test-run-${i + 1}.log`, mimeType: 'text/plain',
+    buffer: Buffer.from(i === 0 ? 'x'.repeat(300 * 1024) : '构建日志')
+  }))
+  await page.locator('.composerBar input[type=file]').setInputFiles(narrowFiles)
+  await page.locator('.attachChip').nth(narrowFiles.length - 1).waitFor()
   for (const width of [390, 360]) {
     await page.setViewportSize({ width, height: 800 })
     await page.waitForFunction(() => window.ModelStudioBridge.isDrawerMode() &&
@@ -234,7 +260,17 @@ try {
     await page.keyboard.press('Escape')
     const box = await page.getByRole('button', { name: '发送消息' }).boundingBox()
     assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= 800)
+    assert.ok(await page.locator('.contextChips').evaluate(element => element.scrollHeight > element.clientHeight))
   }
+  const postsBeforeOversize = posts().length
+  await send({ text: '读取这些构建日志' })
+  await page.locator('.errorBanner').getByText(/超过上下文预算/).waitFor()
+  assert.equal(posts().length, postsBeforeOversize)
+  assert.equal(await input.inputValue(), '读取这些构建日志')
+  assert.equal(await page.locator('.attachChip').count(), narrowFiles.length)
+  for (const { name } of narrowFiles) await page.getByRole('button', { name: '移除附件 ' + name }).click()
+  note('窄屏可滚动查看多份附件，超出上下文预算时保留输入和附件，未调用模型')
+
   const beforeStop = (await session.apiV('/changes')).value.items.length
   const postsBeforeStop = posts().length
   let release

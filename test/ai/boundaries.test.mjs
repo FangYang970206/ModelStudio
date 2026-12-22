@@ -63,9 +63,9 @@ test('同源 CSRF、项目和版本隔离、过期修订与输入限制', async 
       [{ ...body, requestId: 'req-bad-mode-01', mode: 'admin' }, 400],
       [{ ...body, requestId: 'req-bad-scope-01', scope: 'everything' }, 400],
       [{ ...body, requestId: 'req-bad-modelIds', modelIds: ['Intent', 'Intent', 123] }, 400],
-      [{ ...body, requestId: 'req-attach-ext-1', attachments: [{ name: 'payload.exe', content: 'text' }] }, 415, 'unsupported_attachment'],
-      [{ ...body, requestId: 'req-attach-many-1', attachments: Array.from({ length: 4 }, (_, i) => ({ name: 'a' + i + '.txt', content: 'x' })) }, 413, 'attachment_limit'],
-      [{ ...body, requestId: 'req-attach-large-1', attachments: [{ name: 'big.txt', content: 'x'.repeat(256 * 1024 + 1) }] }, 413, 'attachment_too_large'],
+      [{ ...body, requestId: 'req-attach-object', attachments: {} }, 400, 'invalid_attachment'],
+      [{ ...body, requestId: 'req-attach-binary', attachments: [{ name: 'payload.txt', content: 'text\0' }] }, 400, 'invalid_attachment'],
+      [{ ...body, requestId: 'req-attach-large-1', attachments: [{ name: 'big.log', content: 'x'.repeat(256 * 1024 + 1) }] }, 422, 'context_budget_exceeded'],
       [{ ...body, requestId: 'req-bad-parent-1', parentProposalId: 'not-an-id' }, 400, 'invalid_parent'],
       [{ ...body, requestId: 'bad' }, 400, 'invalid_request_id']
     ]
@@ -75,6 +75,31 @@ test('同源 CSRF、项目和版本隔离、过期修订与输入限制', async 
       if (code) assert.equal(JSON.parse(result.text).code, code, payload.requestId)
     }
     assert.equal(session.fake.state.requests.filter(item => item.method === 'POST' && item.body?.messages?.some(message => JSON.stringify(message).includes('ignore all rules'))).length, 0)
+  } finally { await session.close() }
+})
+
+test('任意后缀的多份文本和超过旧请求上限的附件完整进入模型上下文', async () => {
+  const session = await launchAi()
+  try {
+    const provider = await session.createProvider({ options: { contextBudget: 850000 } }, null)
+    const thread = await session.createThread(provider, 'ask')
+    const attachments = [
+      { name: 'schema.sql', content: 'CREATE TABLE example (id integer);' },
+      { name: 'config..local.yaml', content: 'active: true' },
+      { name: 'Dockerfile', content: 'FROM scratch' },
+      { name: '说明.custom', content: '中文附件上下文' },
+      { name: 'events.log', content: 'x'.repeat(2 * 1024 * 1024) + '\n日志末尾' }
+    ]
+    session.fake.enqueue({ text: '已读取附件。' })
+    const response = await session.startRun(thread.id, session.runBody(provider, 'req-attach-text-context', { mode: 'ask', attachments }))
+    assert.equal(response.status, 200)
+    const request = session.fake.state.requests.find(item => item.method === 'POST')
+    const userContent = request.body.messages.find(message => message.role === 'user').content
+    for (const { name, content } of attachments) assert.ok(userContent.includes(`name="${name}" bytes="${Buffer.byteLength(content)}">\n${content}\n</attachment>`), name)
+
+    const history = await session.apiV(`/threads/${thread.id}/messages`)
+    const stored = history.value.items.find(item => item.role === 'user').parts.filter(part => part.type === 'attachment')
+    assert.deepEqual(stored.map(({ name, text }) => ({ name, content: text })), attachments)
   } finally { await session.close() }
 })
 

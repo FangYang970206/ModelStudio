@@ -15,6 +15,7 @@ const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/
 const RESERVED_HEADERS = new Set(['host', 'authorization', 'cookie', 'connection', 'content-length', 'transfer-encoding', 'proxy-authorization', 'upgrade', 'expect', 'te', 'trailer', 'keep-alive'])
 const SENSITIVE_HEADER = /authorization|cookie|token|key|secret|password|signature|credential/i
 const DEFAULT_OPTIONS = { contextBudget: 32000, stream: true, timeoutMs: 60000, maxSteps: 8, headers: [] }
+export const MAX_CONTEXT_BUDGET = 2000000
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
 const sha256 = text => createHash('sha256').update(text).digest('hex')
 
@@ -128,7 +129,7 @@ export function normalizeOptions(input = {}, previous = {}, authMode = 'none') {
     if (!Number.isInteger(merged.maxOutputTokens) || merged.maxOutputTokens < 1 || merged.maxOutputTokens > 131072) throw new AiError(400, 'invalid_options', '最大输出必须在 1 到 131072 之间。')
     options.maxOutputTokens = merged.maxOutputTokens
   }
-  if (!Number.isInteger(merged.contextBudget) || merged.contextBudget < 1024 || merged.contextBudget > 2000000) throw new AiError(400, 'invalid_options', '上下文预算必须在 1024 到 2000000 之间。')
+  if (!Number.isInteger(merged.contextBudget) || merged.contextBudget < 1024 || merged.contextBudget > MAX_CONTEXT_BUDGET) throw new AiError(400, 'invalid_options', '上下文预算必须在 1024 到 ' + MAX_CONTEXT_BUDGET + ' 之间。')
   options.contextBudget = merged.contextBudget
   if (!Number.isInteger(merged.timeoutMs) || merged.timeoutMs < 1000 || merged.timeoutMs > 600000) throw new AiError(400, 'invalid_options', '超时必须在 1000 到 600000 毫秒之间。')
   options.timeoutMs = merged.timeoutMs
