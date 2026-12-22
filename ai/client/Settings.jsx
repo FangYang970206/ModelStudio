@@ -17,26 +17,32 @@ function ProviderForm({ provider, onSaved, onDeleted, notify }) {
     temperature: provider.options?.temperature ?? '', maxOutputTokens: provider.options?.maxOutputTokens ?? ''
   } : { ...DEFAULT_PROVIDER, options: { ...DEFAULT_PROVIDER.options }, headersText: '[\n]\n', temperature: '', maxOutputTokens: '' })
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [messageKind, setMessageKind] = useState('')
-  const [models, setModels] = useState([]), [testResult, setTestResult] = useState(null), [testing, setTesting] = useState('')
-  const set = (key, value) => setForm(previous => ({ ...previous, [key]: value }))
-  const setOption = (key, value) => setForm(previous => ({ ...previous, options: { ...previous.options, [key]: value } }))
+  const [models, setModels] = useState([]), [testResult, setTestResult] = useState(null), [testing, setTesting] = useState(''), [dirty, setDirty] = useState(false)
+  const isHttp = /^http:\/\//i.test(form.baseUrl.trim())
+  const set = (key, value) => { setDirty(true); setForm(previous => ({ ...previous, [key]: value })) }
+  const setAuthMode = nextMode => {
+    setDirty(true)
+    setForm(previous => ({ ...previous, authMode: nextMode, apiKey: nextMode === 'ephemeral' ? previous.apiKey : '', secretRef: nextMode === 'env' ? previous.secretRef : '' }))
+  }
+  const setOption = (key, value) => { setDirty(true); setForm(previous => ({ ...previous, options: { ...previous.options, [key]: value } })) }
   useEffect(() => {
-    setModels([]); setTestResult(null)
+    setModels([]); setTestResult(null); setDirty(false)
     if (provider?.id) {
       let cancelled = false
-      apiA('/providers/' + provider.id + '/capabilities?model=' + encodeURIComponent(form.defaultModel || '')).then(value => { if (!cancelled && value.capabilities) setTestResult(value.capabilities) }).catch(() => {})
+      apiA('/providers/' + encodeURIComponent(provider.id) + '/capabilities?model=' + encodeURIComponent(provider.defaultModel || '')).then(value => { if (!cancelled && value.capabilities) setTestResult(value.capabilities) }).catch(() => {})
       return () => { cancelled = true }
     }
-  }, [provider?.id])
-  if (!provider && isNew) { /* 新建表单保留用户输入，不随父级刷新重置 */ }
+  }, [provider?.id, provider?.defaultModel])
   async function save() {
     setBusy(true); setMessage(''); setMessageKind('')
     try {
+      if (isHttp && form.authMode !== 'none' && !form.options.allowInsecure) throw new Error('请确认允许通过 HTTP 发送凭据，或将地址改为 HTTPS。')
       let headers
       try { headers = JSON.parse(form.headersText || '[]') } catch { throw new Error('额外请求头必须是有效 JSON 数组，例如 [{"name":"X-Tenant","value":"demo"}]。') }
       if (!Array.isArray(headers)) throw new Error('额外请求头必须是 JSON 数组。')
       const options = {
-        contextBudget: Number(form.options.contextBudget), stream: !!form.options.stream, timeoutMs: Number(form.options.timeoutMs), maxSteps: Number(form.options.maxSteps), allowInsecure: !!form.options.allowInsecure, headers
+        contextBudget: Number(form.options.contextBudget), stream: !!form.options.stream, timeoutMs: Number(form.options.timeoutMs), maxSteps: Number(form.options.maxSteps),
+        allowInsecure: isHttp && (form.authMode === 'none' || !!form.options.allowInsecure), headers
       }
       if (form.temperature !== '' && form.temperature !== null) options.temperature = Number(form.temperature)
       if (form.maxOutputTokens !== '' && form.maxOutputTokens !== null) options.maxOutputTokens = Number(form.maxOutputTokens)
@@ -45,7 +51,8 @@ function ProviderForm({ provider, onSaved, onDeleted, notify }) {
       if (isNew && form.authMode === 'ephemeral' && !form.apiKey) throw new Error('临时内存鉴权需要输入 API Key。')
       const value = isNew ? await apiA('/providers', { method: 'POST', body }) : await apiA('/providers/' + provider.id, { method: 'PATCH', body })
       setForm(previous => ({ ...previous, apiKey: '' }))
-      setMessage('服务已保存。' + (form.authMode === 'ephemeral' ? '临时 API Key 仅保存在本次服务进程内存中。' : '')); setMessageKind('ok')
+      setDirty(false)
+      setMessage('服务已保存。'); setMessageKind('ok')
       notify(value.provider, true)
     } catch (error) { setMessage(errorText(error)); setMessageKind('error') }
     finally { setBusy(false) }
@@ -54,41 +61,46 @@ function ProviderForm({ provider, onSaved, onDeleted, notify }) {
     if (!provider?.id) return
     if (!window.confirm('删除模型服务「' + provider.name + '」？引用它的历史会话会保留服务名称快照，但下一轮必须重新选择服务。')) return
     setBusy(true); setMessage('')
-    try { const result = await apiA('/providers/' + provider.id, { method: 'DELETE' }); onDeleted(result); notify('已删除', true) }
+    try { const result = await apiA('/providers/' + encodeURIComponent(provider.id), { method: 'DELETE' }); onDeleted(provider.id, result); notify('已删除', true) }
     catch (error) { setMessage(errorText(error)); setMessageKind('error') }
     finally { setBusy(false) }
   }
   async function loadModels() {
     if (!provider?.id) { setMessage('请先保存服务，再获取模型列表。'); setMessageKind('info'); return }
+    if (dirty) { setMessage('表单有未保存更改，请先点击“保存服务”再获取模型列表。'); setMessageKind('info'); return }
     setBusy(true); setMessage('')
-    try { const value = await apiA('/providers/' + provider.id + '/models', { method: 'POST', body: {} }); setModels(value.models || []); setMessage('获取到 ' + (value.models?.length || 0) + ' 个模型。列表失败时仍可手动填写模型 ID。'); setMessageKind('ok') }
+    try { const value = await apiA('/providers/' + encodeURIComponent(provider.id) + '/models', { method: 'POST', body: {} }); setModels(value.models || []); setMessage('获取到 ' + (value.models?.length || 0) + ' 个模型。'); setMessageKind('ok') }
     catch (error) { setModels([]); setMessage('获取模型列表失败：' + errorText(error) + ' 仍可手动填写模型 ID。'); setMessageKind('error') }
     finally { setBusy(false) }
   }
   async function test(mode) {
     if (!provider?.id) { setMessage('请先保存服务，再测试连接。'); setMessageKind('info'); return }
+    if (dirty) { setMessage('表单有未保存更改，请先点击“保存服务”再测试连接。'); setMessageKind('info'); return }
     if (!form.defaultModel.trim()) { setMessage('请先填写默认模型 ID。'); setMessageKind('error'); return }
     if (mode === 'full' && !window.confirm('完整检测会额外发送流式、工具调用、工具回传和结构化输出等合成请求，可能产生模型调用费用。继续？')) return
     setTesting(mode); setMessage('')
     try {
-      const value = await apiA('/providers/' + provider.id + '/test', { method: 'POST', body: { model: form.defaultModel, mode } })
-      setTestResult(value); setMessage(mode === 'full' ? '完整检测已完成。' : '快速检测已完成；其余能力仍为未测，完整检测会验证全部能力。'); setMessageKind('ok')
+      const value = await apiA('/providers/' + encodeURIComponent(provider.id) + '/test', { method: 'POST', body: { model: form.defaultModel, mode } })
+      setTestResult(value)
+      const connected = value.checks?.basic?.status === 'pass'
+      setMessage(connected ? (mode === 'full' ? '完整检测已完成。' : '连接成功。') : (value.checks?.basic?.message || '连接失败。'))
+      setMessageKind(connected ? 'ok' : 'error')
     } catch (error) { setMessage(errorText(error)); setMessageKind('error') }
     finally { setTesting('') }
   }
   const checks = testResult?.checks || {}
   return <div className="settingsForm">
-    <div className="formHeading"><div><strong>{isNew ? '新增模型服务' : provider.name}</strong><small>{isNew ? '先保存，再测试连接和获取模型' : '已配置凭据不会回显'}</small></div>{!isNew ? <span className="scopeBadge">{provider.isDefault ? '默认服务' : '服务'}</span> : null}</div>
-    <label>显示名称<input value={form.name} maxLength={60} onChange={event => set('name', event.target.value)} placeholder="例如 公司建模网关" /></label>
-    <label>Base URL<input value={form.baseUrl} onChange={event => set('baseUrl', event.target.value)} placeholder="https://gateway.example/v1" autoCapitalize="off" spellCheck="false" /><small>只填到网关路径前缀；服务会拼接一次 /chat/completions，不自动追加 /v1。不要粘贴完整端点。</small></label>
+    <label>服务名称<input value={form.name} maxLength={60} onChange={event => set('name', event.target.value)} placeholder="例如 公司建模网关" /></label>
+    <label>服务地址<input value={form.baseUrl} onChange={event => set('baseUrl', event.target.value)} placeholder="http://127.0.0.1:11434/v1" autoCapitalize="off" spellCheck="false" /><small>填写 OpenAI 兼容 Base URL。本机和内网可用 HTTP。</small></label>
     <div className="formRow2">
-      <label>鉴权方式<select value={form.authMode} onChange={event => set('authMode', event.target.value)}><option value="none">无鉴权 · 本机服务</option><option value="env">专用环境变量引用</option><option value="ephemeral">临时内存 API Key</option></select></label>
+      <label>鉴权方式<select value={form.authMode} onChange={event => setAuthMode(event.target.value)}><option value="none">无鉴权</option><option value="env">环境变量</option><option value="ephemeral">API Key</option></select></label>
       <label>默认模型 ID<input value={form.defaultModel} list="ai-provider-models" onChange={event => set('defaultModel', event.target.value)} placeholder="model-id" /></label>
       <datalist id="ai-provider-models">{models.map(model => <option key={model.id} value={model.id} />)}</datalist>
     </div>
-    {form.authMode === 'env' ? <label>环境变量凭据引用<input value={form.secretRef} onChange={event => set('secretRef', event.target.value.toUpperCase())} placeholder="MODELSTUDIO_AI_COMPANY_KEY" autoCapitalize="characters" spellCheck="false" /><small>只允许 MODELSTUDIO_AI_ 前缀。服务端只读取这个变量，不会读取其他环境项或把值返回浏览器。</small></label> : null}
-    {form.authMode === 'ephemeral' ? <label>临时 API Key<input type="password" autoComplete="new-password" value={form.apiKey} onChange={event => set('apiKey', event.target.value)} placeholder={isNew ? '输入后只保存到服务进程内存' : (provider.secretConfigured ? '留空保持不变' : '重启后已清空，请重新输入')} /><small>输入框提交后清空；不存 localStorage、会话、导出或日志。服务进程重启后需要重新填写。</small></label> : null}
-    <details className="advancedBox"><summary>生成参数、超时与额外请求头</summary>
+    {form.authMode === 'env' ? <label>环境变量名<input value={form.secretRef} onChange={event => set('secretRef', event.target.value.toUpperCase())} placeholder="MODELSTUDIO_AI_COMPANY_KEY" autoCapitalize="characters" spellCheck="false" /></label> : null}
+    {form.authMode === 'ephemeral' ? <label>临时 API Key<input type="password" autoComplete="new-password" value={form.apiKey} onChange={event => set('apiKey', event.target.value)} placeholder={!isNew && provider.secretConfigured ? '留空保持不变' : '请输入 API Key'} /><small>仅在本次服务进程中有效。</small></label> : null}
+    {isHttp && form.authMode !== 'none' ? <label className="checkLabel"><input type="checkbox" checked={!!form.options.allowInsecure} onChange={event => setOption('allowInsecure', event.target.checked)} />允许通过 HTTP 发送凭据</label> : null}
+    <details className="advancedBox"><summary>高级设置</summary>
       <div className="formRow2">
         <label>温度（可选）<input type="number" min="0" max="2" step="0.1" value={form.temperature} onChange={event => set('temperature', event.target.value)} placeholder="未配置不发送" /></label>
         <label>最大输出（可选）<input type="number" min="1" max="131072" step="1" value={form.maxOutputTokens} onChange={event => set('maxOutputTokens', event.target.value)} placeholder="未配置不发送" /></label>
@@ -96,37 +108,39 @@ function ProviderForm({ provider, onSaved, onDeleted, notify }) {
         <label>单步超时（毫秒）<input type="number" min="1000" max="600000" value={form.options.timeoutMs} onChange={event => setOption('timeoutMs', event.target.value)} /></label>
         <label>最大步数<input type="number" min="1" max="32" value={form.options.maxSteps} onChange={event => setOption('maxSteps', event.target.value)} /></label>
         <label className="checkLabel"><input type="checkbox" checked={!!form.options.stream} onChange={event => setOption('stream', event.target.checked)} />允许流式输出</label>
-        <label className="checkLabel"><input type="checkbox" checked={!!form.options.allowInsecure} onChange={event => setOption('allowInsecure', event.target.checked)} />明确允许内网/本机 HTTP（明文传输）</label>
       </div>
-      <label>额外请求头（JSON 数组）<textarea className="codeInput" rows={3} value={form.headersText} onChange={event => set('headersText', event.target.value)} spellCheck="false" placeholder='[{"name":"X-Tenant","value":"demo"}]' /><small>Host、Authorization、Cookie、Connection 与长度头不可覆盖。敏感请求头（名称含 token、key、secret、password 等）必须写凭据引用，例如 {'{"name":"X-API-Key","secretRef":"MODELSTUDIO_AI_GATEWAY_KEY"}'}；也可写 "@service" 复用服务凭据。</small></label>
+      <label>额外请求头（JSON）<textarea className="codeInput" rows={3} value={form.headersText} onChange={event => set('headersText', event.target.value)} spellCheck="false" placeholder='[{"name":"X-Tenant","value":"demo"}]' /><small>敏感请求头使用凭据引用，例如 {'{"name":"X-API-Key","secretRef":"MODELSTUDIO_AI_GATEWAY_KEY"}'}；也可写 "@service" 复用服务凭据。</small></label>
+      <label className="checkLabel"><input type="checkbox" checked={!!form.isDefault} onChange={event => set('isDefault', event.target.checked)} />设为默认服务</label>
+      {!isNew ? <div className="formActions">
+        <button type="button" className="secondaryBtn" disabled={busy || !!testing} onClick={() => test('full')}>{testing === 'full' ? '检测中…' : '检测模型能力'}</button>
+        <button type="button" className="ghostBtn dangerText push" disabled={busy || !!testing} onClick={deleteProvider}>删除服务</button>
+      </div> : null}
     </details>
-    <label className="checkLabel"><input type="checkbox" checked={!!form.isDefault} onChange={event => set('isDefault', event.target.checked)} />设为默认服务</label>
     <div className="formActions">
       <button type="button" className="primaryBtn" disabled={busy} onClick={save}>{busy ? '保存中…' : '保存服务'}</button>
-      <button type="button" className="secondaryBtn" disabled={busy} onClick={loadModels}>获取模型</button>
-      <button type="button" className="secondaryBtn" disabled={!!testing} onClick={() => test('quick')}>{testing === 'quick' ? '检测中…' : '快速测试'}</button>
-      <button type="button" className="secondaryBtn" disabled={!!testing} onClick={() => test('full')}>{testing === 'full' ? '完整检测中…' : '完整检测'}</button>
-      {!isNew ? <button type="button" className="ghostBtn dangerText push" disabled={busy} onClick={deleteProvider}>删除服务</button> : null}
+      {!isNew ? <>
+        <button type="button" className="secondaryBtn" disabled={busy || !!testing} onClick={loadModels}>获取模型</button>
+        <button type="button" className="secondaryBtn" disabled={busy || !!testing} onClick={() => test('quick')}>{testing === 'quick' ? '测试中…' : '测试连接'}</button>
+      </> : null}
     </div>
     {message ? <div className={'formMessage ' + messageKind} role="status">{message}</div> : null}
-    {testResult ? <div className="capabilityBox">
-      <div className="capabilityHead"><strong>能力检测</strong><small>{testResult.model} · {formatTime(testResult.testedAt)}{testResult.cached ? ' · 缓存结果' : ''}</small></div>
+    {testResult ? <details className="capabilityBox">
+      <summary className="capabilityHead">检测详情 <small>{testResult.model} · {formatTime(testResult.testedAt)}</small></summary>
       {Object.entries(CHECK_LABEL).map(([key, label]) => {
         const check = checks[key]
         return <div className="capabilityRow" key={key}><span>{label}</span><span className={'capStatus ' + (check?.status || 'untested')}>{check ? CHECK_STATUS[check.status] || check.status : '未测'}</span><small>{check?.message || (check?.latencyMs !== undefined ? check.latencyMs + ' ms' : '')}</small></div>
       })}
-      <small className="capabilityNote">“不支持”表示协议能力缺失；“暂时失败”可能是网络、限流或鉴权问题，修改配置后缓存自动失效。快速测试只验证基本对话。</small>
-    </div> : null}
+    </details> : null}
   </div>
 }
 
 export function ProvidersPanel({ notify }) {
-  const [providers, setProviders] = useState([]), [selectedId, setSelectedId] = useState('__new__'), [loading, setLoading] = useState(true), [error, setError] = useState('')
+  const [providers, setProviders] = useState([]), [selectedId, setSelectedId] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState('')
   async function refresh(preferred) {
     try {
       const value = await apiA('/providers'); setProviders(value.providers || [])
       if (preferred) setSelectedId(preferred)
-      else if (selectedId !== '__new__' && !value.providers.some(item => item.id === selectedId)) setSelectedId(value.providers[0]?.id || '__new__')
+      else if (selectedId !== '__new__' && !value.providers.some(item => item.id === selectedId)) setSelectedId((value.providers.find(item => item.isDefault) || value.providers[0])?.id || '__new__')
       setError('')
     } catch (failure) { setError(errorText(failure)) } finally { setLoading(false) }
   }
@@ -134,17 +148,22 @@ export function ProvidersPanel({ notify }) {
   const selected = selectedId === '__new__' ? null : providers.find(item => item.id === selectedId) || null
   const newProvider = selectedId === '__new__' ? { ...DEFAULT_PROVIDER, options: { ...DEFAULT_PROVIDER.options } } : null
   return <div className="settingsPane">
-    <div className="settingsIntro"><strong>模型服务</strong><small>配置你的 OpenAI 兼容 Chat Completions 服务。首版只允许用户在这里配置地址，模型不能指定 URL。</small></div>
     <div className="providerChips" role="tablist" aria-label="已配置模型服务">
       {providers.map(item => <button type="button" key={item.id} role="tab" aria-selected={selectedId === item.id} className={'providerChip ' + (selectedId === item.id ? 'active' : '')} onClick={() => setSelectedId(item.id)}><span>{item.name}</span><small>{safeHost(item.baseUrl)}{item.isDefault ? ' · 默认' : ''}</small>{!item.secretConfigured ? <i className="needCred">需补凭据</i> : null}</button>)}
-      <button type="button" className={'providerChip addChip ' + (selectedId === '__new__' ? 'active' : '')} onClick={() => setSelectedId('__new__')}><Icon name="plus" size={15} />新增服务</button>
+      <button type="button" role="tab" aria-selected={selectedId === '__new__'} className={'providerChip addChip ' + (selectedId === '__new__' ? 'active' : '')} onClick={() => setSelectedId('__new__')}><Icon name="plus" size={15} />新增服务</button>
     </div>
     {loading ? <Loading /> : error ? <div className="notice error">{error}</div> : null}
     {!loading ? <ProviderForm key={selected?.id || ((selectedId === '__new__' && providers.length === 0) ? 'new-initial' : 'new-' + providers.length)} provider={selected || (newProvider ? { ...newProvider } : null)} notify={(value, changed) => {
-      if (typeof value === 'string') { setSelectedId('__new__'); if (changed) refresh('__new__') }
+      if (typeof value === 'string') { if (changed) refresh() }
       else { if (value?.id) setSelectedId(value.id); if (changed) refresh(value?.id) }
       notify?.(value, changed)
-    }} onDeleted={() => { setSelectedId(providers.find(item => item.id !== selectedId)?.id || '__new__'); setTimeout(() => refresh(), 0) }} /> : null}
+    }} onDeleted={deletedId => {
+      const remaining = providers.filter(item => item.id !== deletedId)
+      const nextId = remaining[0]?.id || '__new__'
+      setProviders(remaining)
+      setSelectedId(nextId)
+      refresh(nextId)
+    }} /> : null}
     <div className="scopeNote"><Icon name="shield" size={15} /><span>密钥只由服务进程解析。传输密钥时请使用 HTTPS；内网或本机 HTTP 必须在上方明确允许明文传输。更换主机或凭据后，能力检测缓存自动失效。</span></div>
   </div>
 }
@@ -196,17 +215,23 @@ export function SkillsPanel({ snapshot, activeThreadId, notify }) {
   const [showCreate, setShowCreate] = useState(false), [createForm, setCreateForm] = useState({ name: '', description: '', body: '', scope: 'project', trigger: 'manual' })
   const [newPath, setNewPath] = useState(''), [showNewPath, setShowNewPath] = useState(false), [copyScope, setCopyScope] = useState('global')
   const [bindingScope, setBindingScope] = useState(activeThreadId ? 'thread' : 'project')
-  const zipRef = useRef(null), folderRef = useRef(null), singleRef = useRef(null)
+  const zipRef = useRef(null), folderRef = useRef(null)
   const ownerFor = scope => scope === 'global' ? '' : scope === 'project' ? String(snapshot.projectId) : (activeThreadId || '')
   function refresh(silent = false) {
     Promise.all([apiA('/skills'), apiV(snapshot, '/skills' + (activeThreadId ? '?threadId=' + encodeURIComponent(activeThreadId) : ''))]).then(([installed, resolved]) => {
       setAll(installed.skills || []); setEffective(resolved || { skills: [], disabled: [] })
       if (selectedId && !(installed.skills || []).some(item => item.id === selectedId)) { setSelectedId(null); setDetail(null) }
-      else if (!selectedId && installed.skills?.length && !silent) { /* 保持空状态，让用户先选 */ }
     }).catch(error => { if (!silent) { setMessage(errorText(error)); setMessageKind('error') } })
   }
   useEffect(() => { setSelectedId(null); setDetail(null); refresh() }, [snapshot.projectId, snapshot.versionId, activeThreadId])
-  useEffect(() => { setBindingScope(activeThreadId ? 'thread' : 'project') }, [activeThreadId])
+  useEffect(() => {
+    setBindingScope(activeThreadId ? 'thread' : 'project')
+    if (!activeThreadId) {
+      setImportScope(prev => prev === 'thread' ? 'project' : prev)
+      setCopyScope(prev => prev === 'thread' ? 'project' : prev)
+      setCreateForm(prev => prev.scope === 'thread' ? { ...prev, scope: 'project' } : prev)
+    }
+  }, [activeThreadId])
   useEffect(() => {
     if (folderRef.current) { folderRef.current.setAttribute('webkitdirectory', ''); folderRef.current.setAttribute('directory', '') }
   }, [showCreate, importPreview])
@@ -217,12 +242,25 @@ export function SkillsPanel({ snapshot, activeThreadId, notify }) {
     catch (error) { fail(error) } finally { setFileLoading(false) }
   }
   async function openFile(path) {
-    if (!detail) return
+    if (!detail || path === filePath) return
+    if (editing && !window.confirm('当前文件有未保存的编辑，切换将丢弃更改。继续？')) return
     setEditing(false); setFilePath(path); setMessage(''); setFileLoading(true)
     try {
       if (path === 'SKILL.md') setFileContent(detail.markdown || '')
       else { const value = await apiA('/skills/' + encodeURIComponent(detail.id) + '/file?path=' + encodeURIComponent(path)); setFileContent(value.file.content) }
     } catch (error) { setFileContent(''); fail(error) } finally { setFileLoading(false) }
+  }
+  async function exportSkillZip() {
+    if (!detail) return
+    try {
+      const response = await apiA('/skills/' + encodeURIComponent(detail.id) + '/export', { raw: true })
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url; a.download = detail.name + '.zip'
+      document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 10000)
+    } catch (error) { fail(error) }
   }
   async function saveFile() {
     if (!detail) return
@@ -283,7 +321,7 @@ export function SkillsPanel({ snapshot, activeThreadId, notify }) {
       }
       const value = await apiA('/skills/imports', { method: 'POST', form })
       setImportPreview({ ...value, projectId: snapshot.projectId, versionId: snapshot.versionId })
-    } catch (error) { fail(error) } finally { setImportBusy(false); for (const input of [zipRef.current, singleRef.current, folderRef.current]) if (input) input.value = '' }
+    } catch (error) { fail(error) } finally { setImportBusy(false); for (const input of [zipRef.current, folderRef.current]) if (input) input.value = '' }
   }
   const installedNames = useMemo(() => new Set(all.map(item => item.id)), [all])
   const selectedEffective = detail ? effective.skills.find(item => item.id === detail.id) : null
@@ -296,7 +334,6 @@ export function SkillsPanel({ snapshot, activeThreadId, notify }) {
       <button type="button" className="secondaryBtn" disabled={importBusy} onClick={() => folderRef.current?.click()}><Icon name="folder" size={15} />导入文件夹</button>
       <button type="button" className="secondaryBtn" onClick={() => { setShowCreate(value => !value); setMessage('') }}><Icon name="plus" size={15} />在线新建</button>
       <input ref={zipRef} type="file" hidden accept=".zip,.md" onChange={event => uploadFiles(event.target.files, true)} />
-      <input ref={singleRef} type="file" hidden accept=".md" onChange={event => uploadFiles(event.target.files, true)} />
       <input ref={folderRef} type="file" hidden multiple onChange={event => uploadFiles(event.target.files)} />
     </div>
     {importPreview ? <ImportPreview key={importPreview.token} preview={importPreview} notify={(kind, value) => { refresh(true); notify({ type: 'skillChanged' }); if (value?.installed?.[0]) selectSkill(value.installed[0].skillId) }} onCancel={() => { setImportPreview(null); refresh(true) }} /> : null}
@@ -312,7 +349,6 @@ export function SkillsPanel({ snapshot, activeThreadId, notify }) {
       <div className="sectionHead"><h4>当前生效</h4><small>{effective.skills.length} 个技能 · {activeThreadId ? '会话' : '项目'}视图</small><select aria-label="绑定作用范围" value={bindingScope} onChange={event => setBindingScope(event.target.value)}><option value="project">项目绑定</option>{activeThreadId ? <option value="thread">仅本会话</option> : null}</select></div>
       {!effective.skills.length ? <small>当前没有生效技能。导入或在线新建后，可在这里设置触发方式。</small> : effective.skills.map(item => <div className={'effectiveRow trigger-' + item.trigger} key={item.id}>
         <button type="button" className="effectiveName" onClick={() => selectSkill(item.id)}><b>{item.name}</b><small>{item.sourceLabel} · 修订 {item.revision} · {item.description.slice(0, 56)}{item.description.length > 56 ? '…' : ''}</small></button>
-        <span className={'triggerBadge trigger-' + item.trigger}>{TRIGGER_LABEL[item.trigger]}</span>
         <select aria-label={item.name + ' 触发方式'} value={item.trigger} onChange={event => changeBinding(item.id, event.target.value)}><option value="always">始终启用</option><option value="auto">自动匹配</option><option value="manual">手动 /</option><option value="disabled">禁用</option>{item.binding ? <option value="inherit">恢复继承</option> : null}</select>
         {item.projectLocked && bindingScope === 'thread' ? <small className="lockHint">项目强制启用，会话不能覆盖</small> : null}
       </div>)}
@@ -321,13 +357,13 @@ export function SkillsPanel({ snapshot, activeThreadId, notify }) {
     <div className="sectionHead"><h4>已安装技能</h4><small>{all.length} 个 · 内置只读</small></div>
     <div className="skillList">{all.map(item => <button type="button" key={item.id} className={'skillRow ' + (selectedId === item.id ? 'active' : '')} onClick={() => selectSkill(item.id)}><span className="skillGlyph"><Icon name={item.readonly ? 'shield' : 'file'} size={17} /></span><span className="skillRowText"><b>{item.name}</b><small>{SCOPE_LABEL[item.scope] || item.scope}{(item.scope === 'project') ? ' #' + item.ownerId : ''} · 修订 {item.revision} · {item.source}{item.readonly ? ' · 只读' : ''}</small><small className="clip">{item.description}</small></span>{item.warnings?.length ? <span className="warnDot" title="有兼容性警告"><Icon name="alert" size={14} /></span> : null}</button>)}</div>
     {selectedId && (!detail ? <Loading text="正在读取技能…" /> : <div className="skillDetail">
-      <div className="detailHead"><div><strong>{detail.name}</strong><small>修订 {detail.revision} · {SCOPE_LABEL[detail.scope]} · {detail.readonly ? '只读内置' : detail.source} · {formatBytes(detail.digest.length)}哈希 {detail.digest.slice(0, 12)}…</small></div><button type="button" className="ghostBtn tiny" onClick={() => { setSelectedId(null); setDetail(null) }}><Icon name="close" size={14} /></button></div>
+      <div className="detailHead"><div><strong>{detail.name}</strong><small>修订 {detail.revision} · {SCOPE_LABEL[detail.scope]} · {detail.readonly ? '只读内置' : detail.source} · 哈希 {detail.digest.slice(0, 12)}…</small></div><button type="button" className="ghostBtn tiny" aria-label="关闭技能详情" onClick={() => { setSelectedId(null); setDetail(null) }}><Icon name="close" size={14} /></button></div>
       <p className="skillDescription">{detail.description}</p>
       {detail.warnings?.length ? <div className="warningList">{detail.warnings.map((warning, index) => <div key={index}><Icon name="alert" size={14} />{warning}</div>)}</div> : null}
       <div className="skillDetailActions">
         <button type="button" className="secondaryBtn" onClick={() => { setShowNewPath(value => !value); setEditing(false) }}><Icon name="plus" size={14} />新建/编辑文件</button>
         {!detail.readonly ? <button type="button" className="secondaryBtn" onClick={saveFile} disabled={saving}>{saving ? '保存中…' : editing ? '保存为新修订' : '编辑文件'}</button> : <span className="readonlyHint"><Icon name="shield" size={14} />内置只读，先复制</span>}
-        <button type="button" className="ghostBtn" onClick={() => { const a = document.createElement('a'); a.href = '/api/ai/skills/' + encodeURIComponent(detail.id) + '/export'; a.download = detail.name + '.zip'; document.body.appendChild(a); a.click(); a.remove() }}><Icon name="download" size={14} />导出 ZIP</button>
+        <button type="button" className="ghostBtn" onClick={exportSkillZip}><Icon name="download" size={14} />导出 ZIP</button>
         {!detail.readonly ? <button type="button" className="ghostBtn dangerText" onClick={deleteSkill}><Icon name="trash" size={14} />删除</button> : null}
       </div>
       {showNewPath ? <div className="newPathRow"><input value={newPath} onChange={event => setNewPath(event.target.value)} placeholder="references/new.md 或 assets/example.json" aria-label="新文件相对路径" /><button type="button" className="secondaryBtn" onClick={() => { if (!newPath.trim()) return; setFilePath(newPath.trim()); setFileContent(''); setEditing(true); setShowNewPath(false); setNewPath('') }}>创建空白文本</button></div> : null}

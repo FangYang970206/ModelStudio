@@ -88,6 +88,11 @@ export const ProposalEnvelopeSchema = z.object({
   summary: z.string().min(1).max(1000),
   operations: z.array(operationsSchema).min(1).max(MAX_OPERATIONS)
 }).strict()
+export const AssistantEnvelopeSchema = z.object({
+  summary: z.string().min(1).max(12000),
+  operations: z.array(operationsSchema).max(MAX_OPERATIONS),
+  parentProposalId: z.string().max(100).nullable()
+}).strict()
 
 /**
  * 返回给模型的 JSON Schema 只描述业务操作。工具入参在运行时再经过同一份

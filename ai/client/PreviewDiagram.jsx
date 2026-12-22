@@ -138,7 +138,7 @@ export default function PreviewDiagram({ candidate, diff, onLocateOriginal }) {
               className={'previewModel diagramNode ' + (card.status || '') + (focused === card.id ? ' focused' : '')} data-model-id={card.id} style={{ left: card.x, top: card.y }}>
               <header><span className={'previewMark ' + (card.status || '')} aria-hidden="true">{marks[card.status] || '·'}</span><div><strong>{card.name}</strong><small>{badges[card.status] || '相关对象'}</small></div></header>
               <div className="previewFields">{(card.rows || []).map(field => {
-                const kind = diagram === 'model' && diff.changes.find(change => ['field', 'reference'].includes(change.category) && change.modelId === card.id && (change.after?.name || change.fieldName) === field.name)?.kind
+                const kind = diagram === 'model' ? diff.changes?.find(change => ['field', 'reference'].includes(change.category) && change.modelId === card.id && (change.after?.name || change.fieldName || change.before?.name) === field.name)?.kind : null
                 return <div key={field.name} className={'previewField ' + (kind || '')}><span className="fieldMark">{marks[kind] || ''}</span><code>{field.name}</code><small>{field.type}</small></div>
               })}</div>
             </article>)}

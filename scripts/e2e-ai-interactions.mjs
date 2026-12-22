@@ -14,7 +14,7 @@ const installed = cache && existsSync(cache) ? readdirSync(cache)
   .map(name => join(cache, name, 'chrome-win64', 'chrome.exe')).find(existsSync) : undefined
 const executablePath = process.env.MODELSTUDIO_CHROMIUM || installed
 let clock = Date.now()
-const session = await launchAi({ now: () => clock })
+const session = await launchAi({ now: () => clock, fake: { models: ['fake-model', 'another-model'] } })
 const result = { checks: [], browserErrors: [] }
 let browser, page
 const revisionUrl = session.base + '/api/projects/1/versions/1'
@@ -22,8 +22,7 @@ const readVersion = async (url = revisionUrl) => (await fetch(url)).json()
 const note = text => { result.checks.push(text); console.log('[AI 交互]', text) }
 
 try {
-  await session.createProvider({ name: '隔离测试服务一', isDefault: true })
-  const second = await session.createProvider({ name: '隔离测试服务二' })
+  const first = await session.createProvider({ name: '隔离测试服务一', isDefault: true })
   browser = await chromium.launch({ executablePath, headless: true })
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(12000)
@@ -39,7 +38,6 @@ try {
     await page.locator('.stopBtn').waitFor({ state: 'hidden' })
   }
   const input = page.locator('.composerInput')
-  const pickMode = mode => page.getByLabel('对话模式').selectOption(mode)
   const send = async ({ text, confirm = false } = {}) => {
     if (text) await input.fill(text)
     await page.getByRole('button', { name: '发送消息' }).click()
@@ -53,7 +51,29 @@ try {
   const posts = () => session.fake.state.requests.filter(request => request.method === 'POST')
   const before = await readVersion()
   await openPanel()
-  await pickMode('plan')
+  assert.equal(await page.locator('.quickPrompts, .modeSelect, .scopePill').count(), 0)
+  assert.equal(await page.getByRole('button', { name: '引用模型', exact: true }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: '选择技能', exact: true }).count(), 0)
+  const filePicker = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: '添加附件' }).click()
+  await (await filePicker).setFiles({ name: 'test.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic attachment') })
+  await page.getByRole('button', { name: '移除附件 test.txt' }).click()
+  await input.pressSequentially('看看@')
+  const options = page.getByRole('listbox', { name: '选择引用模型' }).getByRole('option')
+  await options.nth(1).waitFor()
+  assert.equal(await options.first().getAttribute('aria-selected'), 'true')
+  const expected = (await options.nth(1).locator('b').innerText()).trim()
+  await input.press('ArrowDown')
+  await page.locator('#ai-suggestion-1[aria-selected="true"]').waitFor()
+  assert.equal(await options.nth(1).getAttribute('aria-selected'), 'true')
+  await input.press('ArrowUp')
+  await page.locator('#ai-suggestion-0[aria-selected="true"]').waitFor()
+  assert.equal(await options.first().getAttribute('aria-selected'), 'true')
+  await input.press('ArrowDown')
+  await input.press('Enter')
+  assert.equal(await input.inputValue(), '看看' + expected + ' ')
+  assert.equal(await page.locator('.contextChips').count(), 0)
+  assert.equal(posts().some(request => /看看/.test(JSON.stringify(request.body.messages))), false)
   await input.fill('PLAN_HISTORY_SENTINEL 评审 @Intent 优先级')
   const requestCount = posts().length
   await input.evaluate(element => {
@@ -67,12 +87,8 @@ try {
   session.fake.enqueue({ text: '先增加优先级，再建立联合索引。' })
   await send({ confirm: true })
   await waitForRun('先增加优先级，再建立联合索引。')
-  const afterPlan = posts().length
-  await page.getByRole('button', { name: '转为 Agent', exact: true }).click()
-  assert.equal(await page.getByLabel('对话模式').inputValue(), 'agent')
-  assert.match(await input.inputValue(), /先增加优先级，再建立联合索引/)
-  assert.equal(posts().length, afterPlan)
-  note('中文组合输入期间 Enter 不发送，Plan 转 Agent 预填后等待发送')
+  assert.equal(await page.locator('.proposalCard').count(), 0)
+  note('方向键和 Enter 选择引用，消息不提前发送，输入区不显示引用标签，计划正常回答')
 
   const intent = before.data.models.find(model => model.id === 'Intent')
   const operations = [...sampleOperations,
@@ -80,11 +96,11 @@ try {
     { type: 'add_relation', from: 'PreviewAudit', to: 'Intent', kind: 0, note: '审查关系' }
   ]
   session.fake.enqueue({ toolCalls: [{ name: 'propose_changes', arguments: { summary: '第一份草稿', operations } }] }, { text: '草稿已备好。' })
-  await send()
+  await send({ text: '请给 @Intent 加 priority，并建立索引和测试模型。' })
   await waitForRun('草稿已备好。')
   const draft = page.locator('.proposalCard.state-pending')
   await draft.waitFor()
-  assert.match(await page.locator('.proposalBinding').innerText(), /第一份草稿/)
+  assert.match(await page.locator('.bindingChip').innerText(), /第一份草稿/)
   const selection = () => page.evaluate(() => window.ModelStudioBridge.readSelection())
   const selectedBefore = await selection()
   await draft.getByRole('button', { name: '预览与差异' }).click()
@@ -107,8 +123,10 @@ try {
   for (const key of ['tab', 'selectedModelId', 'dirty', 'revision', 'editEpoch']) assert.equal(selectedAfter[key], selectedBefore[key])
   note('模型图、逻辑关系图、物理表图支持局部缩放和新增对象定位，原画布与版本数据保持一致')
 
+  const draftId = (await session.apiV('/threads')).value.threads[0].id
+  const firstProposalId = (await session.apiV('/threads/' + draftId + '/messages')).value.runs.flatMap(run => run.proposalIds)[0]
   session.fake.enqueue(
-    { toolCalls: [{ name: 'propose_changes', arguments: { summary: '反向联合索引', operations: [
+    { toolCalls: [{ name: 'propose_changes', arguments: { summary: '反向联合索引', parentProposalId: firstProposalId, operations: [
       { type: 'remove_index', modelId: 'Intent', columns: ['state', 'priority'] },
       { type: 'add_index', modelId: 'Intent', columns: ['priority', 'state'] }
     ] } }] },
@@ -117,10 +135,13 @@ try {
   const outgoing = page.waitForRequest(request => request.method() === 'POST' && /\/runs$/.test(request.url()))
   await send({ text: '继续刚才的待审草稿，反转联合索引列序。' })
   const payload = (await outgoing).postDataJSON()
-  assert.match(payload.parentProposalId, /^prop_/)
+  assert.equal(payload.parentProposalId, firstProposalId)
+  assert.deepEqual(payload.modelIds, [])
+  assert.equal(payload.mode, undefined)
+  assert.equal(payload.scope, undefined)
   await waitForRun('索引顺序已调整。')
   await page.locator('.proposalCard.state-superseded').waitFor()
-  assert.match(await page.locator('.proposalBinding').innerText(), /反向联合索引/)
+  assert.match(await page.locator('.bindingChip').innerText(), /反向联合索引/)
   assert.match(await draft.innerText(), /新增索引 Intent \[priority, state\]/)
   await draft.getByRole('button', { name: '应用到 V1', exact: true }).click()
   await page.waitForFunction(() => window.ModelStudioBridge.readSelection().revision === 2)
@@ -138,11 +159,11 @@ try {
   await showChanges()
   const change = page.locator('.changeHistoryItem').filter({ hasText: '反向联合索引' })
   assert.equal(await change.getByRole('button', { name: '撤销本次修改' }).count(), 0)
-  assert.match(await change.innerText(), /可恢复副本.*到期/)
+  assert.match(await change.innerText(), /可恢复副本/)
   await change.getByRole('button', { name: '恢复为新版本' }).click()
   const restore = page.getByRole('dialog', { name: '恢复为新版本' })
   await restore.getByLabel('新版本名称').fill('恢复测试')
-  await restore.getByRole('button', { name: '恢复为新版本' }).click()
+  await restore.getByRole('button', { name: '创建版本' }).click()
   await page.waitForFunction(() => window.ModelStudioBridge.readSelection().versionName === '恢复测试')
   const restoredId = (await selection()).versionId
   assert.deepEqual((await readVersion(session.base + '/api/projects/1/versions/' + restoredId)).data, before.data)
@@ -156,32 +177,54 @@ try {
   note('重开后显示恢复记录，手工修改受保护，快照可另存且到期后禁用')
 
   await page.getByRole('button', { name: '返回对话' }).click()
-  await page.locator('.scopeToggle').click()
-  session.fake.enqueue({ text: '已读取版本范围。' })
-  await send({ text: 'WIDE_HISTORY_SENTINEL 评审版本', confirm: true })
-  await waitForRun('已读取版本范围。')
-  await input.fill('用户刚输入的文字')
-  await page.locator('.scopeToggle').click()
-  assert.equal(await input.inputValue(), '用户刚输入的文字')
+  await page.getByRole('button', { name: '历史', exact: true }).click()
+  await page.getByRole('button', { name: /^PLAN_HISTORY_SENTINEL/ }).click()
   assert.equal(await page.locator('.contextChips .modelChip').count(), 0)
-  session.fake.enqueue({ text: '已按选定范围回答。' })
-  await send({ confirm: true })
-  await waitForRun('已按选定范围回答。')
-  assert.doesNotMatch(JSON.stringify(posts().at(-1).body.messages), /WIDE_HISTORY_SENTINEL/)
+  assert.equal(await input.inputValue(), '')
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('tab', { name: '新增服务' }).click()
+  await page.getByLabel('服务名称').fill('隔离测试服务二')
+  await page.getByLabel('服务地址').fill(session.fake.baseUrl)
+  await page.getByLabel('默认模型 ID').fill('fake-model')
+  assert.equal(await page.getByLabel('鉴权方式').inputValue(), 'none')
+  assert.equal(await page.getByLabel('临时 API Key').count(), 0)
+  await page.getByRole('button', { name: '保存服务' }).click()
+  await page.getByRole('button', { name: '测试连接' }).click()
+  await page.getByText('连接成功。').waitFor()
+  assert.equal(posts().at(-1).headers.authorization, undefined)
+  const second = (await session.apiA('/providers')).value.providers.find(item => item.name === '隔离测试服务二')
+  assert.equal(second.options.allowInsecure, true)
+  await page.locator('.advancedBox summary').click()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: '检测模型能力' }).click()
+  await page.getByText('完整检测已完成。').waitFor()
+
+  await page.getByRole('button', { name: '返回对话' }).click()
   await input.fill('切换服务后的输入')
+  await page.getByRole('button', { name: '选择模型', exact: true }).click()
   await page.getByLabel('模型服务', { exact: true }).selectOption(second.id)
+  await page.getByRole('button', { name: 'another-model' }).click()
+  assert.match(await page.getByRole('button', { name: '选择模型', exact: true }).innerText(), /another-model/)
   assert.equal(await input.inputValue(), '切换服务后的输入')
-  session.fake.enqueue({ text: '已由第二服务回答。' })
+  session.fake.enqueue({ text: JSON.stringify({ summary: '已由第二服务回答。', operations: [], parentProposalId: null }) })
   await send({ confirm: true })
   await waitForRun('已由第二服务回答。')
-  assert.doesNotMatch(JSON.stringify(posts().at(-1).body.messages), /用户刚输入的文字/)
-  note('范围收缩和切换服务另开无历史对话，同时保留当前输入')
+  assert.equal(posts().at(-1).body.model, 'another-model')
+  assert.doesNotMatch(JSON.stringify(posts().at(-1).body.messages), /PLAN_HISTORY_SENTINEL/)
+  note('重开会话不会恢复历史引用；设置支持无鉴权 HTTP，模型菜单可切换服务和型号')
 
   for (const width of [390, 360]) {
     await page.setViewportSize({ width, height: 800 })
     await page.waitForFunction(() => window.ModelStudioBridge.isDrawerMode() &&
       document.querySelector('#aiPanel').getBoundingClientRect().width <= innerWidth + 1 &&
       document.documentElement.scrollWidth <= innerWidth + 1)
+    assert.ok(await page.locator('.threadViewport').evaluate(element => element.scrollWidth <= element.clientWidth + 1))
+    await page.getByRole('button', { name: '设置', exact: true }).locator('svg').waitFor()
+    const picker = page.getByRole('button', { name: '选择模型', exact: true })
+    await picker.click()
+    const menu = await page.getByRole('group', { name: '选择模型与服务' }).boundingBox()
+    assert.ok(menu && menu.x >= 0 && menu.x + menu.width <= width)
+    await page.keyboard.press('Escape')
     const box = await page.getByRole('button', { name: '发送消息' }).boundingBox()
     assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= 800)
   }
@@ -194,13 +237,31 @@ try {
     await send({ text: '停止/窄屏测试' })
     for (let poll = 0; poll < 100 && posts().length === postsBeforeStop; poll++) await delay(25)
     assert.ok(posts().length > postsBeforeStop)
-    await page.getByRole('button', { name: '停止', exact: true }).click()
-    await page.getByText('本轮已停止', { exact: true }).waitFor()
+    await page.getByRole('button', { name: '停止生成', exact: true }).click()
+    await page.locator('.msg-assistant').last().getByText('已停止', { exact: true }).first().waitFor()
   } finally { session.fake.release(); release() }
   assert.equal(await page.getByText('迟到文本', { exact: true }).count(), 0)
   assert.equal((await session.apiV('/changes')).value.items.length, beforeStop)
   await page.screenshot({ path: join(out, 'narrow-stop.png') })
   note('390px、360px 发送可达且页面无横向溢出，停止后迟到文本不显示')
+
+  const legacyThread = await session.createThread(first, 'ask')
+  session.fake.enqueue({ text: '旧会话只读取了 Intent。' })
+  const legacy = await session.startRun(legacyThread.id, session.runBody(first, 'legacy-selected-0001', {
+    revision: (await readVersion()).revision, mode: 'ask', text: '旧会话引用 @Intent'
+  }))
+  assert.equal(legacy.status, 200)
+  await page.getByRole('button', { name: '历史', exact: true }).click()
+  await page.getByRole('button', { name: /^旧会话引用/ }).click()
+  await page.getByText('旧会话只读取了 Intent。').waitFor()
+  const beforeConsent = posts().length
+  await send({ text: '查看这个版本的设计。' })
+  const consent = page.getByRole('dialog', { name: '确认发送给模型服务' })
+  await consent.getByText('当前版本的模型和关系').waitFor()
+  assert.equal(posts().length, beforeConsent)
+  await consent.getByRole('button', { name: '取消' }).click()
+  assert.equal(await input.inputValue(), '查看这个版本的设计。')
+  note('旧会话首次改为访问当前版本前需要确认')
   assert.deepEqual(result.browserErrors, [])
   result.passed = true
 } catch (error) {

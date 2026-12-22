@@ -13,53 +13,60 @@ export function ProposalCard({ proposal, snapshot, onPreview, onApply, onDiscard
   const [acked, setAcked] = useState(() => new Set())
   const [newName, setNewName] = useState(suggestedVersionName || 'V2')
   const [showNew, setShowNew] = useState(false)
+  const nameDirtyRef = useRef(false)
   const pending = proposal.state === 'pending'
   const revisionMismatch = snapshot.revision !== proposal.baseRevision || !!snapshot.dirty
   const canApply = pending && proposal.canApply && !revisionMismatch && !busy
   const required = useMemo(() => (proposal.risks || []).filter(risk => risk.requiresAck).map(risk => risk.id), [proposal])
   const allAcked = required.every(id => acked.has(id))
-  useEffect(() => { setNewName(suggestedVersionName || 'V2') }, [suggestedVersionName, proposal.id])
+  useEffect(() => {
+    setAcked(new Set())
+    setShowNew(false)
+    nameDirtyRef.current = false
+    setNewName(suggestedVersionName || 'V2')
+  }, [proposal.id])
+  useEffect(() => {
+    if (!nameDirtyRef.current) setNewName(suggestedVersionName || 'V2')
+  }, [suggestedVersionName])
   const toggle = id => setAcked(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next })
   const stateLabel = STATUS_LABEL[proposal.state] || proposal.state
   return <article className={'proposalCard state-' + proposal.state} aria-label={'变更草稿：' + proposal.summary}>
     <header className="proposalHead">
-      <span className="proposalSeal"><Icon name="spark" size={16} /></span>
-      <div><strong>变更草稿</strong><small>基于修订 {proposal.baseRevision} · {stateLabel}</small></div>
+      <strong>{proposal.summary || '未命名方案'}</strong>
       <span className={'stateBadge state-' + proposal.state}>{stateLabel}</span>
     </header>
-    <h4>{proposal.summary || '未命名方案'}</h4>
-    <div className="proposalCounts">
-      {proposal.diff?.summary ? <><span className="countAdd">＋ 新增 {proposal.diff.summary.add}</span><span className="countRemove">− 删除 {proposal.diff.summary.remove}</span><span className="countChange">Δ 修改 {proposal.diff.summary.change}</span></> : null}
-      <span>修订 {proposal.baseRevision}</span>
-    </div>
+    {proposal.diff?.summary ? <div className="proposalCounts">
+      <span className="countAdd">+{proposal.diff.summary.add}</span>
+      <span className="countRemove">−{proposal.diff.summary.remove}</span>
+      <span className="countChange">Δ{proposal.diff.summary.change}</span>
+      <small>修订 {proposal.baseRevision}</small>
+    </div> : null}
     {proposal.diff?.changes?.length ? <div className="proposalChanges">
-      {proposal.diff.changes.slice(0, 5).map((change, index) => <div className={'changeMini ' + change.kind} key={index}><span className="kindMark" aria-hidden="true">{KIND_ICON[change.kind] || 'Δ'}</span><span className="clip">{change.title}</span></div>)}
-      {proposal.diff.changes.length > 5 ? <small>另有 {proposal.diff.changes.length - 5} 项差异，在预览中查看完整列表</small> : null}
+      {proposal.diff.changes.slice(0, 4).map((change, index) => <div className={'changeMini ' + change.kind} key={index}><span className="kindMark" aria-hidden="true">{KIND_ICON[change.kind] || 'Δ'}</span><span className="clip">{change.title}</span></div>)}
+      {proposal.diff.changes.length > 4 ? <small className="moreChanges">还有 {proposal.diff.changes.length - 4} 项变更，在预览中查看</small> : null}
     </div> : null}
     {proposal.risks?.length ? <div className="riskBox">
-      <div className="riskTitle"><Icon name="alert" size={15} />可能影响已有数据 · {riskSummary(proposal.risks)} 项需确认</div>
+      <div className="riskTitle"><Icon name="alert" size={14} />{riskSummary(proposal.risks)} 项影响需确认</div>
       {proposal.risks.map(risk => <label key={risk.id} className="riskItem"><input type="checkbox" checked={acked.has(risk.id)} disabled={!pending} onChange={() => toggle(risk.id)} /><span><b>{risk.title}</b><small>{risk.detail}</small></span></label>)}
-    </div> : <div className="noRisk"><Icon name="shield" size={14} />未发现需要确认的数据影响风险</div>}
-    {pending && revisionMismatch ? <div className="notice warn">当前版本已在草稿生成后变化。旧草稿不能覆盖新数据，请刷新后基于最新版本重新生成。</div> : null}
-    {pending && !proposal.canApply && !revisionMismatch ? <div className="notice warn">服务端尚未确认该草稿可应用，请刷新会话或重新生成。</div> : null}
+    </div> : null}
+    {pending && revisionMismatch ? <div className="notice warn">当前版本已变化，旧草稿不可覆盖，请基于最新版重新生成。</div> : null}
+    {pending && !proposal.canApply && !revisionMismatch ? <div className="notice warn">服务端尚未确认该草稿可应用，请刷新或重新生成。</div> : null}
     <div className="proposalActions">
-      <button type="button" className="ghostBtn" onClick={() => onPreview(proposal)}><Icon name="eye" size={15} />预览与差异</button>
-      {canApply && onContinue ? <button type="button" className="ghostBtn" onClick={onContinue}>继续修改</button> : null}
-      {pending ? <button type="button" className="ghostBtn dangerText" disabled={busy} onClick={() => onDiscard(proposal)}>放弃</button> : null}
+      <button type="button" className="ghostBtn tiny" onClick={() => onPreview(proposal)}><Icon name="eye" size={14} />预览与差异</button>
+      {canApply && onContinue ? <button type="button" className="ghostBtn tiny" onClick={onContinue}>继续修改</button> : null}
+      {pending ? <button type="button" className="ghostBtn tiny dangerText push" disabled={busy} onClick={() => onDiscard(proposal)}>放弃</button> : null}
     </div>
     {canApply ? <div className="applyArea">
       <div className="applyRow">
         <button type="button" className="secondaryBtn" disabled={!allAcked || busy} onClick={() => onApply(proposal, 'current', undefined, [...acked])}>应用到 {snapshot.versionName || '当前版本'}</button>
-        <button type="button" className="primaryBtn" disabled={!allAcked || busy} onClick={() => setShowNew(value => !value)}>应用到新版本 <Icon name="chevron" size={14} /></button>
+        <button type="button" className="primaryBtn" disabled={!allAcked || busy} onClick={() => setShowNew(value => !value)}>应用到新版本</button>
       </div>
-      {proposal.expiresAt ? <small className="expireHint">待审草稿有效期至 {formatTime(proposal.expiresAt)}。仅整批应用或放弃；排除某项请继续对话生成新草稿。</small> : null}
-      {showNew ? <div className="newVersionRow"><input aria-label="新版本名称" maxLength={40} value={newName} onChange={event => setNewName(event.target.value)} placeholder="新版本名称，例如 V2" /><button type="button" className="primaryBtn" disabled={!allAcked || !newName.trim() || busy} onClick={() => onApply(proposal, 'new', newName.trim(), [...acked])}>确认另存</button></div> : null}
-      {required.length && !allAcked ? <small className="ackHint">请先勾选上方全部风险项，确认已阅读数据影响。</small> : null}
-      <small className="applyGuide">推荐应用到新版本。原位应用成功后，可在变更结果中撤销本次修改。</small>
+      {showNew ? <div className="newVersionRow"><input aria-label="新版本名称" maxLength={40} value={newName} onChange={event => { nameDirtyRef.current = true; setNewName(event.target.value) }} onKeyDown={event => { if (event.key === 'Enter' && allAcked && newName.trim() && !busy) onApply(proposal, 'new', newName.trim(), [...acked]); if (event.key === 'Escape') setShowNew(false) }} placeholder="例如 V2" /><button type="button" className="primaryBtn" disabled={!allAcked || !newName.trim() || busy} onClick={() => onApply(proposal, 'new', newName.trim(), [...acked])}>确认另存</button></div> : null}
+      {required.length && !allAcked ? <small className="ackHint">勾选上方全部风险项后方可应用。</small> : proposal.expiresAt ? <small className="expireHint">有效期至 {formatTime(proposal.expiresAt)}</small> : null}
     </div> : null}
-    {proposal.state === 'applied' ? <div className="stateNote appliedNote"><Icon name="check" size={15} />本方案已由用户确认应用；原草稿不能再次应用。</div> : null}
-    {proposal.state === 'superseded' ? <div className="stateNote"><Icon name="refresh" size={15} />已有新的替代方案，旧方案已失效。</div> : null}
-    {proposal.state === 'stale' || proposal.state === 'expired' ? <div className="stateNote"><Icon name="alert" size={15} />旧方案不可应用。请基于最新版本重新生成。</div> : null}
+    {proposal.state === 'applied' ? <div className="stateNote appliedNote"><Icon name="check" size={13} />已应用 · 不可重复应用</div> : null}
+    {proposal.state === 'superseded' ? <div className="stateNote">已被新草稿替代</div> : null}
+    {proposal.state === 'stale' || proposal.state === 'expired' ? <div className="stateNote">已失效，请重新生成</div> : null}
   </article>
 }
 
@@ -79,7 +86,7 @@ export function PreviewOverlay({ proposal, onClose, onLocateOriginal }) {
   const handleKeyDown = event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose() }
     if (event.key === 'Tab') {
-      const controls = [...event.currentTarget.querySelectorAll('button:not([disabled]),select,[tabindex="0"]')]
+      const controls = [...event.currentTarget.querySelectorAll('button:not([disabled]),select,input:not([disabled]),[tabindex="0"]')]
       const first = controls[0], last = controls.at(-1)
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }

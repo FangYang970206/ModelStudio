@@ -1,7 +1,6 @@
 ---
 name: modelstudio-modeling
 description: 在 ModelStudio 中把建模需求变成可审查、可回放的严格业务操作，并避免混淆显式关系与字段引用。
-compatibility: 需要 Agent 模式与 propose_changes 工具
 metadata:
   modelstudio-role: core
 ---
@@ -12,11 +11,11 @@ metadata:
 
 ## 工作步骤
 
-1. 用 `get_model`、`get_relations` 确认目标模型、字段、边的当前状态。只在授权范围内查询。
+1. 用户要求编辑时，用 `get_model`、`get_relations` 确认目标模型、字段和边的当前状态。工具不可用时，使用本轮提供的模型快照。
 2. 根据需求选择最小操作集合：字段用 `add_field` / `update_field`，主键用 `set_primary_key`，有序索引用 `add_index` / `set_indexes`。模型引用写成 `type: "@模型ID"`，不要添加 `kind: 3` 的显式边。
 3. 删除、改型、改主键或删索引前，先检查依赖。存在阻塞时不要用 cascade 掩盖问题，除非用户明确要求级联并已说明影响。
-4. 调用 `validate_model` 或 `preview_changes` 做只读试算。出现结构化错误时按 `opIndex` 修正，不要把服务端规则改写成自己的猜测。
-5. Agent 模式最后调用一次 `propose_changes`，只提交一个完整方案。修订已有方案时传入用户确认的 `parentProposalId`。
+4. 工具可用时，调用 `validate_model` 或 `preview_changes` 做只读试算。出现结构化错误时按 `opIndex` 修正。
+5. 通过 `propose_changes` 提交草稿。工具不可用时，按本轮要求的 JSON 格式输出。用户要求续改已有草稿时传入对应的 `parentProposalId` 和本轮增量。
 
 ## 硬约束
 

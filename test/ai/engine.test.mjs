@@ -16,6 +16,51 @@ function proposeTool(summary = '增加意图优先级和联合索引', operation
 }
 const V = '/api/projects/1/versions/1/ai'
 
+test('统一助手在无工具时可答复、生成独立草稿或续改父草稿', async () => {
+  const session = await launchAi({ fake: { noTools: true, noStructured: true } })
+  try {
+    const provider = await session.createProvider({}, null)
+    const thread = await session.createThread(provider)
+    async function run(requestId, text, output, parentProposalId = null) {
+      session.fake.enqueue({ text: JSON.stringify(output) })
+      const result = await session.startRun(thread.id, session.runBody(provider, requestId, {
+        mode: undefined, scope: undefined, text, parentProposalId
+      }))
+      assert.equal(result.status, 200)
+      const detail = (await session.apiV('/runs/' + result.runId)).value.run
+      assert.equal(detail.status, 'completed')
+      assert.equal(detail.errorCode, null)
+      return { result, detail }
+    }
+    const reply = await run('auto-answer-001', '先说明 @Intent 的结构。', {
+      summary: '可以先查看它的字段与索引。', operations: [], parentProposalId: null
+    })
+    assert.match(reply.result.text, /可以先查看它的字段与索引/)
+    assert.deepEqual(reply.detail.proposalIds, [])
+    assert.equal(reply.detail.historyScope.scope, 'version')
+
+    const first = await run('auto-draft-001', '为 @Intent 增加优先级字段。', {
+      summary: '优先级', operations: [sampleOperations[0]], parentProposalId: null
+    })
+    const [parentId] = first.detail.proposalIds
+    assert.ok(parentId)
+    const next = await run('auto-revise-001', '继续草稿，补上索引。', {
+      summary: '优先级和索引', operations: [sampleOperations[1]], parentProposalId: parentId
+    }, parentId)
+    const [revisedId] = next.detail.proposalIds
+    assert.equal((await session.apiV('/proposals/' + parentId)).value.proposal.state, 'superseded')
+
+    const independent = await run('auto-independent-001', '另起草稿，为 @Intent 加备注字段。', {
+      summary: '备注', operations: [{ ...sampleOperations[0], field: { name: 'note', type: 'string', many: false } }], parentProposalId: null
+    }, revisedId)
+    const [independentId] = independent.detail.proposalIds
+    assert.equal((await session.apiV('/proposals/' + revisedId)).value.proposal.state, 'pending')
+    const draft = (await session.apiV('/proposals/' + independentId)).value.proposal
+    assert.deepEqual(draft.operations.map(operation => operation.field.name), ['note'])
+    assert.equal((await (await fetch(session.base + '/api/projects/1/versions/1')).json()).revision, 1)
+  } finally { await session.close() }
+})
+
 test('Agent 多步工具草稿：流式、历史持久化、重复请求、应用、幂等与撤销', async () => {
   const session = await launchAi()
   try {

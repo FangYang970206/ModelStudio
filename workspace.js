@@ -540,11 +540,11 @@ function initAi(){
   collapse(options){collapseAi(options||{focusTrigger:true})},isDrawerMode(){return aiDrawer},getPanelWidth(){return aiWidth},
   setPanelWidth(value){setAiWidth(value)},
   addContextModel(id){if(!hasModel(id))return;openAndDispatch('modelstudio-ai-context',{kind:'add',modelId:id})},
-  prefillAI(kind,modelId){const model=by(modelId);if(!model)return;const mode=kind==='modify'?'agent':'ask';let text
+  prefillAI(kind,modelId){const model=by(modelId);if(!model)return;let text
    if(kind==='explain')text='请解释模型 @'+model.name+' 的职责、关键字段，以及它与其他模型的关系。'
    else if(kind==='modify')text='请评审模型 @'+model.name+'，指出需要修改的地方，并在确认后给出可审查的变更草稿。'
    else text='请分析模型 @'+model.name+' 的变更影响：入边、出边、字段引用、索引、命名与数据库表映射。'
-   openAndDispatch('modelstudio-ai-context',{kind:'prefill',mode,text,modelId})},
+   openAndDispatch('modelstudio-ai-context',{kind:'prefill',text,modelId})},
   reportError(message){toast(message)}
  }
  window.ModelStudioBridge=bridge

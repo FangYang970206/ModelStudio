@@ -36,7 +36,7 @@ async function chooseIntent(page, input, prompt) {
   await input.press('End')
   await input.pressSequentially(' @Intent')
   await page.getByRole('listbox', { name: '选择引用模型' }).getByRole('option', { name: /^@.*\bIntent\b/ }).click()
-  await page.waitForFunction(() => document.querySelector('.contextChips')?.innerText.includes('@Intent'))
+  await page.waitForFunction(() => document.querySelector('.composerInput')?.value.endsWith('@Intent '))
 }
 
 function chromiumExecutable() {
@@ -96,7 +96,7 @@ try {
   await page.waitForSelector('#aiToggle:not([hidden])')
   await page.click('#aiToggle')
   await page.waitForSelector('.composer')
-  await page.waitForFunction(() => document.querySelector('.composer select[aria-label="模型服务"]')?.value?.length > 0)
+  await page.waitForFunction(() => document.querySelector('.modelTrigger')?.innerText.includes('fake-model'))
   result.stages.panelOpened = true
 
   log('在设置 → Skills 管理中通过 ZIP 预检并安装技能')
@@ -121,11 +121,8 @@ try {
   await page.locator('.aiPanel .aiNav').getByRole('button', { name: /返回对话/ }).click()
   await page.waitForSelector('.composerInput')
   const input = page.locator('.composerInput')
-  const removeExpectation = page.getByRole('button', { name: /移除上下文模型 Expectation/ })
-  if (await removeExpectation.count()) await removeExpectation.click()
-  await page.locator('.composer select[aria-label="对话模式"]').selectOption('agent')
   await input.click()
-  await input.fill('/quality')
+  await input.pressSequentially('/quality')
   await page.waitForSelector('[role="listbox"][aria-label="选择技能"]')
   await input.press('Enter')
   await page.waitForFunction(() => document.querySelector('.composerInput')?.value === '')
@@ -147,14 +144,14 @@ try {
     ].join('\n\n') }
   )
   await chooseIntent(page, input, '请按 quality-review 规则评审 @Intent，并给它增加 priority 字段、按 state 和 priority 建立联合索引。')
-  assert.match(await page.locator('.contextChips').innerText(), /@Intent/)
+  assert.equal(await page.locator('.contextChips .modelChip').count(), 0)
   await input.press('Enter')
   await page.waitForSelector('.sendConfirm')
   const confirmText = await page.locator('.sendConfirm').innerText()
   assert.match(confirmText, /本地假网关/)
-  assert.match(confirmText, /Agent/)
+  assert.match(confirmText, /当前版本的模型和关系/)
   await page.getByRole('button', { name: /确认并发送/ }).click()
-  log('等待 Agent 多步工具完成并出现待审草稿')
+  log('等待助手多步工具完成并出现待审草稿')
   await page.waitForSelector('.proposalCard.state-pending', { timeout: 25000 })
   await page.waitForFunction(() => !document.querySelector('.stopBtn'))
   const proposalText = await page.locator('.proposalCard').innerText()
@@ -248,7 +245,6 @@ try {
     { toolCalls: [{ name: 'propose_changes', arguments: { summary: '原位为 Intent 增加优先级和索引', operations: sampleOperations } }] },
     { text: '已生成用于原位审查的第二份草稿。' }
   )
-  await page.locator('.composer select[aria-label="对话模式"]').selectOption('agent')
   await input.click()
   await chooseIntent(page, input, '请为 @Intent 再生成一份应用到当前版本的待审草稿。')
   await input.press('Enter')
