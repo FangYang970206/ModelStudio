@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { chromium } from 'playwright'
 import { launchAi, sampleOperations } from '../test/ai/helpers.mjs'
 
@@ -303,6 +304,79 @@ try {
   assert.equal(await page.getByRole('dialog', { name: '确认发送给模型服务' }).count(), 0)
   assert.equal(posts().length, beforeSend + 1)
   note('新建会话、切换服务和打开旧会话后均可直接发送')
+
+  const fixture = await readVersion()
+  for (const [id, name] of [['Order', '订单'], ['OrderLine', '订单 明细']]) {
+    fixture.data.models.push({ id, name, domain: 0, abs: false, fields: [] })
+  }
+  const created = await fetch(revisionUrl, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fixture)
+  })
+  assert.equal(created.status, 200)
+  await page.reload()
+  await openPanel()
+  await input.pressSequentially('@订单')
+  await page.getByRole('option').filter({ hasText: '@订单 明细' }).click()
+  await input.pressSequentially('检查')
+  await page.locator('.composerBar input[type=file]').setInputFiles({
+    name: 'original.txt', mimeType: 'text/plain', buffer: Buffer.from('MODELSTUDIO_ORIGINAL_ATTACHMENT')
+  })
+  await page.locator('.attachChip').getByText('original.txt').waitFor()
+  const watchRun = () => page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/runs'))
+  session.fake.enqueue({ text: '引用和附件已接收。' })
+  const firstRun = watchRun()
+  await input.press('Enter')
+  assert.deepEqual((await firstRun).postDataJSON().modelIds, ['OrderLine'])
+  await waitForRun('引用和附件已接收。')
+  await page.reload()
+  await openPanel()
+  await page.getByRole('button', { name: '历史', exact: true }).click()
+  await page.locator('.threadOpen').filter({ hasText: '订单 明细' }).click()
+  await waitForRun('引用和附件已接收。')
+  await input.fill('保留在草稿中的问题')
+  await page.locator('.composerBar input[type=file]').setInputFiles({
+    name: 'draft.txt', mimeType: 'text/plain', buffer: Buffer.from('MODELSTUDIO_DRAFT_ATTACHMENT')
+  })
+  await page.locator('.attachChip').getByText('draft.txt').waitFor()
+  session.fake.enqueue({ text: '已重新生成。' })
+  const retry = watchRun()
+  await page.locator('.msg-assistant').last().getByRole('button', { name: '重新生成' }).click()
+  assert.deepEqual((await retry).postDataJSON().attachments.map(file => file.name), ['original.txt'])
+  await waitForRun('已重新生成。')
+  const retryMessages = JSON.stringify(posts().at(-1).body.messages)
+  assert.match(retryMessages, /MODELSTUDIO_ORIGINAL_ATTACHMENT/)
+  assert.doesNotMatch(retryMessages, /MODELSTUDIO_DRAFT_ATTACHMENT/)
+  assert.equal(await input.inputValue(), '保留在草稿中的问题')
+  assert.equal(await page.locator('.attachChip').textContent(), 'draft.txt×')
+  note('同前缀 @ 引用准确；重新打开历史再生成时沿用原附件并保留当前草稿')
+
+  const longThread = await session.createThread(first, 'ask')
+  await session.apiV('/threads/' + longThread.id, 'PATCH', { title: '长会话分页测试' })
+  const historyDb = new DatabaseSync(session.dbFile)
+  try {
+    const insert = historyDb.prepare('INSERT INTO ai_messages(id,thread_id,seq,role,parts_json,status,created_at) VALUES(?,?,?,?,?,?,?)')
+    for (let seq = 1; seq <= 202; seq++) {
+      insert.run('history-test-' + seq, longThread.id, seq, seq % 2 ? 'user' : 'assistant',
+        JSON.stringify([{ type: 'text', text: '测试历史 ' + seq }]), 'completed', new Date().toISOString())
+    }
+  } finally { historyDb.close() }
+  await page.getByRole('button', { name: '历史', exact: true }).click()
+  await page.locator('.threadOpen').filter({ hasText: '长会话分页测试' }).click()
+  await page.getByText('测试历史 202', { exact: true }).waitFor()
+  assert.equal(await page.getByText('测试历史 1', { exact: true }).count(), 0)
+  const loadEarlier = page.getByRole('button', { name: '加载更早消息' })
+  await loadEarlier.click()
+  await page.getByText('测试历史 3', { exact: true }).waitFor()
+  await loadEarlier.click()
+  await page.getByText('测试历史 1', { exact: true }).waitFor()
+  assert.equal(await loadEarlier.count(), 0)
+  assert.equal(await page.locator('.msg').count(), 202)
+  session.fake.enqueue({ text: '分页后继续对话。' })
+  await send({ text: '继续回答' })
+  await waitForRun('分页后继续对话。')
+  assert.equal(await page.getByText('测试历史 1', { exact: true }).count(), 1)
+  note('窄屏会话可向前加载两页，继续发送后保留已加载消息')
+
   assert.deepEqual(result.browserErrors, [])
   result.passed = true
 } catch (error) {

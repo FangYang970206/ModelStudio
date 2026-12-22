@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AssistantRuntimeProvider, useExternalStoreRuntime, ThreadPrimitive, ComposerPrimitive, useAui, useAuiState
 } from '@assistant-ui/react'
@@ -19,21 +19,18 @@ const RUN_STATUS_LABEL = { running: '运行中', cancelled: '已停止', failed:
 
 function escapeRe(value) { return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
 function mentionedModels(text, catalog) {
-  return catalog.filter(model => {
-    const names = [model.id, model.name].filter(Boolean).map(escapeRe).join('|')
-    return new RegExp('(?<![A-Za-z0-9_.+-])@(?:' + names + ')(?=$|[\\s，。,.!?：:；;、）)！？])', 'u').test(text)
-  }).map(model => model.id)
+  const aliases = new Map(catalog.map(model => [model.name, model.id]))
+  for (const model of catalog) aliases.set(model.id, model.id)
+  if (!aliases.size) return []
+  const names = [...aliases.keys()].sort((a, b) => b.length - a.length).map(escapeRe).join('|')
+  const mention = new RegExp('(?<![A-Za-z0-9_.+-])@(' + names + ')(?=$|[\\s，。,.!?：:；;、）)！？])', 'gu')
+  return [...new Set(Array.from(text.matchAll(mention), match => aliases.get(match[1])))]
 }
 function modelMention(model, catalog) {
   return '@' + (catalog.some(item => item.id !== model.id && (item.name === model.name || item.id === model.name)) ? model.id : model.name)
 }
-function threadLastUserText(tid, snapshot) {
-  return apiV(snapshot, '/threads/' + encodeURIComponent(tid) + '/messages?limit=200').then(value => {
-    const items = value.items || []
-    for (let i = items.length - 1; i >= 0; i--) if (items[i].role === 'user') return messagesText(items[i].parts) || '继续上一轮请求'
-    return ''
-  })
-}
+const historicalAttachments = ({ parts }) => parts.filter(part => part.type === 'attachment')
+  .map(part => ({ name: part.name, content: part.text, mime: part.mime }))
 function latestPending(proposals, tid, revision) {
   return Object.values(proposals).filter(proposal => proposal.threadId === tid && proposal.state === 'pending' &&
     proposal.baseRevision === revision && Date.parse(proposal.expiresAt) > Date.now())
@@ -414,6 +411,7 @@ export default function AIApp() {
   const [threads, setThreads] = useState([])
   const [activeThreadId, setActiveThreadId] = useState(null), [thread, setThread] = useState(null), [loadingThread, setLoadingThread] = useState(false)
   const [messages, setMessages] = useState([]), [runsById, setRunsById] = useState({}), [proposals, setProposals] = useState({})
+  const [earlierCursor, setEarlierCursor] = useState(null), [loadingEarlier, setLoadingEarlier] = useState(false)
   const [effective, setEffective] = useState({ skills: [], disabled: [] }), [changes, setChanges] = useState({ items: [], currentRevision: 0 })
   const [running, setRunning] = useState(false), [stopping, setStopping] = useState(false), [resumedRunId, setResumedRunId] = useState(null)
   const [errorTextValue, setErrorTextValue] = useState(''), [uiError, setUiError] = useState(null), [notice, setNotice] = useState('')
@@ -441,6 +439,7 @@ export default function AIApp() {
   const attachmentReadRef = useRef(null)
   const effectiveRef = useRef(effective); effectiveRef.current = effective
   const viewportRef = useRef(null), atBottomRef = useRef(true), forceScrollRef = useRef(true)
+  const earlierRequestRef = useRef(null), prependScrollRef = useRef(null)
   const composerApiRef = useRef(null), sendHandlerRef = useRef(null), stopRef = useRef(null)
   const prevMessageCountRef = useRef(0)
 
@@ -462,6 +461,8 @@ export default function AIApp() {
     setActiveThreadId(null); activeThreadIdRef.current = null
     setThread(null); activeThreadRef.current = null
     setMessages([]); messagesRef.current = []; prevMessageCountRef.current = 0
+    earlierRequestRef.current = prependScrollRef.current = null
+    setEarlierCursor(null); setLoadingEarlier(false)
     setRunsById({}); runsByIdRef.current = {}
     setProposals({}); proposalsRef.current = {}
     setResumedRunId(null); setPreviewProposal(null); setShowNewIndicator(false)
@@ -485,8 +486,15 @@ export default function AIApp() {
 
   const applyMessagesPayload = useCallback(async (tid, value, snapshotForCalls = snapRef.current, epoch = epochRef.current) => {
     if (epoch !== epochRef.current || (activeThreadIdRef.current && activeThreadIdRef.current !== tid)) return
-    setMessages(value.items || []); messagesRef.current = value.items || []
-    setRunsById(Object.fromEntries((value.runs || []).map(run => [run.id, run])))
+    const recent = value.items || []
+    const first = recent[0]
+    const previous = messagesRef.current
+    const older = first && previous.some(item => item.id === first.id) ? previous.filter(item => item.seq > 0 && item.seq < first.seq) : []
+    const items = [...older, ...recent]
+    setMessages(items); messagesRef.current = items
+    if (!older.length) setEarlierCursor(value.nextBefore ?? null)
+    const recentRuns = Object.fromEntries((value.runs || []).map(run => [run.id, run]))
+    setRunsById(previousRuns => older.length ? { ...previousRuns, ...recentRuns } : recentRuns)
     await loadProposalsForRuns(value.runs || [], snapshotForCalls)
   }, [loadProposalsForRuns])
 
@@ -553,6 +561,8 @@ export default function AIApp() {
 
   const loadThread = useCallback(async tid => {
     const s = snapRef.current, epoch = epochRef.current
+    earlierRequestRef.current = prependScrollRef.current = null
+    setLoadingEarlier(false)
     setLoadingThread(true); setErrorTextValue(''); setUiError(null)
     try {
       const [threadValue, messagesValue] = await Promise.all([
@@ -564,6 +574,7 @@ export default function AIApp() {
       setActiveThreadId(tid); activeThreadIdRef.current = tid
       setThread(threadValue.thread); activeThreadRef.current = threadValue.thread
       setMessages(messagesValue.items || []); messagesRef.current = messagesValue.items || []
+      setEarlierCursor(messagesValue.nextBefore ?? null)
       prevMessageCountRef.current = (messagesValue.items || []).length
       setRunsById(Object.fromEntries((messagesValue.runs || []).map(run => [run.id, run])))
       setProposals({})
@@ -585,6 +596,31 @@ export default function AIApp() {
     } catch (error) { if (epoch === epochRef.current) setUiError({ message: errorText(error) }) }
     finally { if (epoch === epochRef.current) setLoadingThread(false) }
   }, [clearAttachments, loadProposalsForRuns, refreshEffectiveFor])
+
+  async function loadEarlierMessages() {
+    const tid = activeThreadIdRef.current, cursor = earlierCursor
+    if (!tid || !cursor || earlierRequestRef.current || runningRef.current) return
+    const request = { tid, epoch: epochRef.current, snapshot: snapRef.current }
+    earlierRequestRef.current = request
+    setLoadingEarlier(true)
+    const isCurrent = () => earlierRequestRef.current === request && epochRef.current === request.epoch && activeThreadIdRef.current === tid
+    try {
+      const value = await apiV(request.snapshot, '/threads/' + encodeURIComponent(tid) + '/messages?limit=100&before=' + cursor)
+      if (!isCurrent()) return
+      const ids = new Set(messagesRef.current.map(item => item.id))
+      const merged = [...(value.items || []).filter(item => !ids.has(item.id)), ...messagesRef.current]
+      const viewport = viewportRef.current
+      if (viewport) prependScrollRef.current = { height: viewport.scrollHeight, top: viewport.scrollTop }
+      setEarlierCursor(value.nextBefore ?? null)
+      setMessages(merged); messagesRef.current = merged
+      const runs = value.runs || []
+      setRunsById(previous => ({ ...Object.fromEntries(runs.map(run => [run.id, run])), ...previous }))
+      await loadProposalsForRuns(runs, request.snapshot)
+    } catch (error) { if (isCurrent()) setUiError({ message: '加载历史失败：' + errorText(error) }) }
+    finally {
+      if (isCurrent()) { earlierRequestRef.current = null; setLoadingEarlier(false) }
+    }
+  }
 
   useEffect(() => {
     const unsubscribe = bridge.subscribe(setSnap)
@@ -697,6 +733,14 @@ export default function AIApp() {
     if (!element) return
     element.scrollTo({ top: element.scrollHeight, behavior: behavior || 'auto' })
   }, [])
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current, previous = prependScrollRef.current
+    if (!viewport || !previous) return
+    prependScrollRef.current = null
+    prevMessageCountRef.current = messages.length
+    atBottomRef.current = false
+    viewport.scrollTop = previous.top + viewport.scrollHeight - previous.height
+  }, [messages])
   useEffect(() => {
     const grew = messages.length > prevMessageCountRef.current
     prevMessageCountRef.current = messages.length
@@ -859,7 +903,7 @@ export default function AIApp() {
     }
   }
 
-  async function branchSend(sourceMessageId, text) {
+  async function branchSend(source, text) {
     if (runningRef.current || attachmentReadRef.current) return
     const provider = providersRef.current.find(item => item.id === activeProviderIdRef.current)
     if (!provider) { setUiError({ message: '请先在设置中添加并选择模型服务。' }); return }
@@ -867,9 +911,19 @@ export default function AIApp() {
     if (!activeModelRef.current.trim()) { setUiError({ message: '请先填写或选择模型 ID。' }); return }
     let captured
     try { captured = await bridge.flushAndCapture() } catch (error) { setUiError({ message: '发送前需要完成保存：' + errorText(error) }); return }
-    if (attachmentReadRef.current) return
-    const payload = buildPayload(text, captured.revision, { branchFromMessageId: sourceMessageId })
+    if (attachmentReadRef.current || activeThreadIdRef.current !== source.threadId) return
+    const payload = buildPayload(text, captured.revision, {
+      branchFromMessageId: source.id, attachments: historicalAttachments(source), skillIds: []
+    })
     await executeSend(payload)
+  }
+
+  function regenerateMessage(reply) {
+    const source = messagesRef.current.find(item => item.role === 'user' &&
+      (reply.runId ? item.runId === reply.runId : item.seq === reply.seq - 1))
+    if (!source) { setUiError({ message: '请先加载这条回复对应的用户消息，再重新生成。' }); return }
+    const text = messagesText(source.parts)
+    if (text) branchSend(source, text)
   }
 
   async function requestSend(text) {
@@ -923,6 +977,9 @@ export default function AIApp() {
         setActiveThreadId(tid); activeThreadIdRef.current = tid; setThread(created.thread); activeThreadRef.current = created.thread
         setProposals({}); setRunsById({})
         setMessages(history.items || []); messagesRef.current = history.items || []
+        setEarlierCursor(history.nextBefore ?? null)
+        earlierRequestRef.current = prependScrollRef.current = null
+        setLoadingEarlier(false)
         prevMessageCountRef.current = (history.items || []).length
         setRunsById(Object.fromEntries((history.runs || []).map(run => [run.id, run])))
         await loadProposalsForRuns(history.runs || [], s)
@@ -1089,12 +1146,13 @@ export default function AIApp() {
       try { await bridge.syncCommittedVersion({ targetVersionId: s.versionId, projectId: s.projectId, revision: uiError?.details?.latestRevision }) }
       finally { bridge.unlockEditing?.() }
       const newSnap = snapRef.current
-      let text = ''
-      if (proposal?.runId && activeThreadIdRef.current) text = await threadLastUserText(activeThreadIdRef.current, newSnap)
-      if (!text) text = '请基于最新版本重新生成刚才的变更方案。'
+      const source = proposal?.runId && messagesRef.current.find(item => item.role === 'user' && item.runId === proposal.runId)
+      if (proposal?.runId && !source) throw new Error('请先加载此草稿对应的用户消息。')
+      const text = source ? messagesText(source.parts) : '请基于最新版本重新生成刚才的变更方案。'
       if (activeThreadIdRef.current) {
-        const payload = buildPayload(text, newSnap.revision)
-        payload.parentProposalId = null
+        const payload = buildPayload(text, newSnap.revision, {
+          parentProposalId: null, attachments: source ? historicalAttachments(source) : [], skillIds: []
+        })
         await executeSend(payload)
       } else { composerApiRef.current?.setText(text) }
     } catch (error) { setUiError({ message: '刷新后重新生成失败：' + errorText(error) }) }
@@ -1168,6 +1226,11 @@ export default function AIApp() {
           <ThreadPrimitive.Root className="threadRoot">
             <ThreadPrimitive.Viewport ref={viewportRef} className="threadViewport" autoScroll={false} turnAnchor="bottom" onScroll={onViewportScroll}>
               {loadingThread ? <div className="threadLoading"><Loading text="正在加载…" /></div> : null}
+              {!loadingThread && earlierCursor ? <div className="earlierMessages">
+                <button type="button" className="ghostBtn" disabled={loadingEarlier || running} onClick={loadEarlierMessages}>
+                  {loadingEarlier ? '正在加载…' : '加载更早消息'}
+                </button>
+              </div> : null}
               {emptyChat ? <div className="welcome">
                 <h2>有什么可以帮你？</h2>
               </div> : <ThreadPrimitive.Messages>{({ message }) => {
@@ -1175,13 +1238,7 @@ export default function AIApp() {
                 if (!raw) return null
                 const run = raw.runId ? runsById[raw.runId] : null
                 return <MessageView raw={raw} snapshot={snap} run={run} proposals={run ? activeProposalsFor(run.id) : []} running={running}
-                  onEdit={(item, text) => branchSend(item.id, text)}
-                  onRegenerate={rawMessage => {
-                    const index = messagesRef.current.findIndex(item => item.id === rawMessage.id)
-                    let text = '', parentUserId = rawMessage.id
-                    for (let i = index - 1; i >= 0; i--) if (messagesRef.current[i].role === 'user') { text = messagesText(messagesRef.current[i].parts); parentUserId = messagesRef.current[i].id; break }
-                    if (text) branchSend(parentUserId, text)
-                  }}
+                  onEdit={branchSend} onRegenerate={regenerateMessage}
                   onLocate={id => { if (!bridge.locateModel?.(id)) setUiError({ message: '对象已从当前版本删除，无法定位。' }) }}
                   onPreview={openProposalPreview} onApply={applyProposal} onDiscard={discardProposal}
                   parentProposalId={parentProposal?.id} onContinueProposal={() => prefillDraft('请继续修改上方待审草稿。')}

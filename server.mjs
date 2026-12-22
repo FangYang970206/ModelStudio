@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parse, validatePackage, packageFormat, PackageValidationError } from './model.mjs'
+import { parse, validatePackage, preserveRelationTypes, packageFormat, PackageValidationError } from './model.mjs'
 import { createAiService } from './ai/server/routes.mjs'
 import { AiError, errorBody } from './ai/server/errors.mjs'
 
@@ -53,16 +53,20 @@ function repository(file) {
       if(error instanceof PackageValidationError)fail(422,error.message)
       throw error
     }
-    const content=JSON.stringify({domains,data:validated.data})
+    let nextData=validated.data
     if(id) {
       if(!Number.isSafeInteger(revision))fail(400,'缺少修订号')
+      if(nextData.relationTypes===undefined){
+        const prior=sql.prepare('SELECT content FROM versions WHERE project_id=? AND id=? AND revision=?').get(project,id,revision)
+        if(prior)nextData=preserveRelationTypes(JSON.parse(prior.content).data,nextData)
+      } else if(!nextData.relationTypes.length)delete nextData.relationTypes
       const result=sql.prepare('UPDATE versions SET name=?,content=?,revision=revision+1 WHERE project_id=? AND id=? AND revision=?')
-        .run(name,content,project,id,revision)
+        .run(name,JSON.stringify({domains,data:nextData}),project,id,revision)
       if(!result.changes)fail(409,'版本已在其他窗口更改，请先导出 JSON 备份，再刷新页面')
       try { onSaved?.(project,id,revision+1) } catch {}
       return {revision:revision+1}
     }
-    const added=sql.prepare('INSERT INTO versions(project_id,name,content) VALUES(?,?,?)').run(project,name,content)
+    const added=sql.prepare('INSERT INTO versions(project_id,name,content) VALUES(?,?,?)').run(project,name,JSON.stringify({domains,data:nextData}))
     return version(project,added.lastInsertRowid)
   }
   function create({name,sample=false}) {

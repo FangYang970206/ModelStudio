@@ -967,8 +967,11 @@ function startFieldDrag(event,row,grip){
 function edgeRow(e={kind:0,mult:''}){
  const row=entry('#links','<select aria-label="关系类型">'+kinds.slice(0,3).map((k,i)=>opt(i,k,e.kind===i)).join('')+'</select><select aria-label="目标模型">'+targets(e.to)+'</select><select aria-label="多重性">'+['','1','0..1','0..*','1..*'].map(t=>opt(t,t||'—',e.mult===t)).join('')+'</select>')
  row.originalEdge=e
- const [kind,,mult]=row.querySelectorAll('select')
- kind.onchange=()=>{mult.disabled=kind.value==='2';if(mult.disabled)mult.value=''}
+ const [kind,target,mult]=row.querySelectorAll('select')
+ kind.onchange=target.onchange=()=>{
+  mult.disabled=kind.value==='2'
+  if(mult.disabled)mult.value=e.kind===2&&e.to===target.value?e.mult:''
+ }
  kind.onchange()
  return row
 }
@@ -1018,7 +1021,7 @@ $('#deleteForm').onsubmit=e=>{
  const name=by(deleting).name
  const edges=db.edges.filter(e=>e.from!==deleting&&e.to!==deleting)
  const models=db.models.filter(m=>m.id!==deleting).map(m=>({...m,fields:m.fields.filter(f=>f.type!=='@'+deleting)}))
- db={...db,models,edges}
+ db=preserveRelationTypes(db,{...db,models,edges})
  for(const key of ['positions','tablePositions','logicalPositions']){
   if(!db[key])continue
   db[key]={...db[key]}
@@ -1077,7 +1080,7 @@ $('#modelForm').onsubmit=ev=>{
   m.keys={...keys,pk,indexes}
  }
  const added=!by(editing)
- db={...db,models:added?db.models.concat(m):db.models.map(t=>t.id===editing?m:t),edges:next}
+ db=preserveRelationTypes(db,{...db,models:added?db.models.concat(m):db.models.map(t=>t.id===editing?m:t),edges:next})
  if(added&&canvasPoint){
   db.positions=Object.fromEntries([...nodes].map(([id,n])=>[id,{x:n.x,y:n.y}]))
   db.positions[editing]=canvasPoint

@@ -38,7 +38,7 @@ function createMermaid({name,domains,data}){
  const metadata={name,domains,models:data.models.map(({id,domain,keys,fields})=>({
   id,domain,keys,fields:fields.flatMap(({name,mark,length,required})=>
    mark===undefined&&length===undefined&&required===undefined?[]:[{name,mark,length,required}])
- })),relationKeys:data.relationKeys}
+ })),relationKeys:data.relationKeys,relationTypes:data.relationTypes}
  for(const key of mermaidLayouts)metadata[key]=data[key]
  const lines=['classDiagram',mermaidMarker+JSON.stringify(metadata).replace(/\u2028|\u2029/g,c=>'\\u'+c.charCodeAt(0).toString(16))]
  if(!data.models.length)lines.push('    direction TB')
@@ -231,6 +231,7 @@ function packageFromMermaid(source,fallbackName){
  })
  const data={models,edges:edgeRecords.map(({from,to,kind,mult,note})=>({from:from.id,to:to.id,kind,mult,note}))}
  if(metadata?.relationKeys!==undefined)data.relationKeys=metadata.relationKeys
+ if(metadata?.relationTypes!==undefined)data.relationTypes=metadata.relationTypes
  const ids=new Set(models.map(m=>m.id))
  for(const key of mermaidLayouts){
   const layout=metadata?.[key]
@@ -249,7 +250,7 @@ function packageFromMermaid(source,fallbackName){
   const fieldRecord=prop==='fields'?model?.fields[j]:undefined
   const fieldInfo=extra?.fields.find(f=>f?.name===fieldRecord?.name)
   const path=modelPath(error.path)
-  const fromMetadata=metadataLine!==undefined&&(root!=='data'||section==='relationKeys'||mermaidLayouts.includes(section)||
+  const fromMetadata=metadataLine!==undefined&&(root!=='data'||section==='relationKeys'||section==='relationTypes'||mermaidLayouts.includes(section)||
    extra&&(prop==='id'||prop==='keys'||fieldInfo?.[field]!==undefined))
   if(fromMetadata){
    throw new Error(importIssue('Mermaid 第 '+(metadataLine+1)+' 行 · ModelStudio 注释 · '+path,error.value,error.reason))

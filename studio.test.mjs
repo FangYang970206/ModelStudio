@@ -37,6 +37,27 @@ test('seed projection and checked JSON round trip',async t=>{
  item.data.models[0].fields[0].type='unknown_type'
  assert.throws(()=>validatePackage(item),/data\.models\[0\]\.fields\[0\]\.type.*"unknown_type"/s)
 })
+test('旧版本通过版本 API 增加同目标引用后保留已有 type，拒绝无效映射',async t=>{
+ const {api,close}=await launch()
+ t.after(close)
+ const source={id:'Source',name:'订单',domain:0,abs:false,fields:[{name:'mainItem',type:'@Item',many:false}]}
+ const data={models:[source,{id:'Item',name:'商品',domain:0,abs:false,fields:[]}],edges:[]}
+ const database=tableSnapshot(data)
+ const created=await api('/1/versions','POST',{name:'映射兼容',domains:['业务'],data})
+ const path='/1/versions/'+created.id
+ assert.equal(created.data.relationTypes,undefined)
+ source.fields.push({name:'additionalItem',type:'@Item',many:false})
+ await api(path,'PUT',{...created,data})
+ const saved=await api(path)
+ assert.deepEqual(tableSnapshot(saved.data).mappings,[...database.mappings,
+  {from:'Source',to:'Item',field:'additionalItem',type:'订单_additional_item'}
+ ])
+ const invalid=structuredClone(saved)
+ invalid.data.relationTypes[0].field='removedField'
+ const error=await api(path,'PUT',invalid,422)
+ assert.match(error.message,/映射不存在或重复/)
+ assert.deepEqual(await api(path),saved)
+})
 test('JSON accepts inline collection types and re-exports the canonical model and database',async t=>{
  const {api,close}=await launch()
  t.after(close)

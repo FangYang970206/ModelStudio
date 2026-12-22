@@ -47,6 +47,7 @@ function relationshipGroups(data){
  }
  return [...groups.values()]
 }
+const relationTypeKey=({from,to,field})=>JSON.stringify([from,to,field||''])
 function sqlName(name){
  const slug=name.replace(/([A-Z]+)([A-Z][a-z])/g,'$1_$2').replace(/([a-z0-9])([A-Z])/g,'$1_$2')
  return slug.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'_').replace(/^_+|_+$/g,'')||'item'
@@ -107,12 +108,13 @@ function projectTables(data){
   })
   tables.set(m.id,{id:m.id,name,columns:[primary,...columns],model:m,domain:m.domain})
  }
- const types=new Set(),mappings=[]
+ const overrides=new Map((data.relationTypes||[]).map(entry=>[relationTypeKey(entry),entry.type]))
+ const types=new Set(overrides.values()),mappings=[]
  for(const g of relationshipGroups(data)){
   const source=tables.get(g.from),target=tables.get(g.to)
   for(const ref of g.fields.length?g.fields:[null]){
    const key=source.name.slice(2)+'_'+(g.fields.length>1?sqlName(ref.note):target.name.slice(2))
-   const type=uniqueName(types,key,256)
+   const type=overrides.get(relationTypeKey({from:g.from,to:g.to,field:ref?.note}))??uniqueName(types,key,256)
    mappings.push({source,target,type,ref,edges:g.edges})
   }
  }
@@ -153,6 +155,21 @@ function tableSnapshot(data){
   })),
   mappings:mappings.map(({source,target,type,ref})=>({from:source.id,to:target.id,type,field:ref?.note}))
  }
+}
+// 老版本按原规则投影。编辑时优先保留仍存在的映射，再给新增映射分配 type。
+function preserveRelationTypes(previous,next){
+ const {relationTypes:unused,...data}=next
+ const projected=projectTables(data),prior=projectTables(previous)
+ const keyOf=({source,target,ref})=>relationTypeKey({from:source.id,to:target.id,field:ref?.note})
+ const previousMappings=new Map(prior.mappings.map(entry=>[keyOf(entry),entry]))
+ let changed=false
+ const retained=projected.mappings.flatMap(entry=>{
+  const old=previousMappings.get(keyOf(entry))
+  if(!old||old.source.name!==entry.source.name||old.target.name!==entry.target.name)return []
+  if(old.type!==entry.type)changed=true
+  return [{from:entry.source.id,to:entry.target.id,field:entry.ref?.note||'',type:old.type}]
+ })
+ return changed?{...data,relationTypes:retained}:data
 }
 const packageFormat='model-editor/v1'
 const validKeyName=name=>/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name)&&new TextEncoder().encode(name).length<=63
@@ -317,6 +334,24 @@ function validatePackage(value, verifyTables=true, {allowCollectionSuffix=false}
   }
  }
  const normalizedData=normalizedModels?{...data,models:normalizedModels}:data
+ if(data.relationTypes!==undefined){
+  const path=['data','relationTypes']
+  check(Array.isArray(data.relationTypes),path,data.relationTypes,'关系 type 配置应为数组。')
+  const valid=new Set(relationshipGroups(normalizedData).flatMap(({from,to,fields})=>
+   (fields.length?fields:[null]).map(ref=>relationTypeKey({from,to,field:ref?.note}))))
+  const seen=new Set(),types=new Set(),encoder=new TextEncoder()
+  for(const [i,entry] of data.relationTypes.entries()){
+   const row=[...path,i]
+   check(object(entry),row,entry,'关系 type 配置应为对象。')
+   check(typeof entry.field==='string', [...row,'field'],entry.field,'字段名应为字符串，显式关系使用空字符串。')
+   const key=relationTypeKey(entry)
+   check(valid.has(key)&&!seen.has(key),row,entry,'映射不存在或重复。')
+   check(typeof entry.type==='string'&&/^[\p{L}\p{N}_]+$/u.test(entry.type)&&encoder.encode(entry.type).length<=256,
+    [...row,'type'],entry.type,'关系 type 只允许字母、数字和下划线，最长 256 字节。')
+   check(!types.has(entry.type),[...row,'type'],entry.type,'关系 type 重复。')
+   seen.add(key);types.add(entry.type)
+  }
+ }
  if(verifyTables){
   // 与导出 JSON 一致，忽略快照中的 undefined 属性和对象键顺序。
   const actual=value.database===undefined?undefined:JSON.parse(JSON.stringify(value.database))
@@ -328,6 +363,7 @@ function validatePackage(value, verifyTables=true, {allowCollectionSuffix=false}
 }
 
 const excelMarker='ModelStudio 模型导入数据'
+const isExcelImportMarker=cells=>cells.length===2&&cells[0]===excelMarker&&cells[1]==='1'
 const excelSections=[
  ['领域',['领域名称']],
  ['模型',['模型标识','模型名称','所属领域','抽象类']],
@@ -336,6 +372,7 @@ const excelSections=[
  ['主键与索引',['模型标识','主键字段','主键列名','联合索引（JSON 数组）']],
  ['画布布局',['视图','模型标识','X','Y']]
 ]
+const excelRelationTypes=['关系 type',['源模型标识','目标模型标识','引用字段','type']]
 const excelPositionKeys=[['全局画布','positions'],['表关系图 · 逻辑','logicalPositions'],['表关系图 · 物理','tablePositions']]
 const excelEdgeKinds=['组合','依赖','泛化']
 const excelBool=value=>value?'是':'否'
@@ -359,15 +396,20 @@ function workbookRecords(value){
    [label],...Object.entries(data[key]).map(([id,p])=>[label,id,p.x,p.y])
   ])
  ]
+ const definitions=[...excelSections]
+ if(data.relationTypes?.length){
+  definitions.push(excelRelationTypes)
+  sections.push(data.relationTypes.map(({from,to,field,type})=>[from,to,field,type]))
+ }
  return [
   {cells:[excelMarker,'1'],style:2},{cells:['版本名称',value.name]},
-  ...excelSections.flatMap(([label,headings],i)=>[
+  ...definitions.flatMap(([label,headings],i)=>[
    {cells:excelHeading(label),style:1},{cells:headings,style:2},...sections[i].map(cells=>({cells}))
   ])
  ]
 }
 function packageFromWorkbook(rows){
- const start=rows.findIndex(row=>row.cells[0]===excelMarker&&row.cells[1]==='1'&&row.cells.length===2)
+ const start=rows.findIndex(row=>isExcelImportMarker(row.cells))
  if(start<0){
   const marker=rows.find(row=>row.cells[0]===excelMarker)
   if(marker)throw new Error(importIssue('Excel 第 '+marker.number+' 行（导入数据区标识）',marker.cells,'导入数据区标识应为 '+importPreview([excelMarker,'1'])+'。'))
@@ -384,7 +426,9 @@ function packageFromWorkbook(rows){
   return new Error(importIssue('Excel 第 '+row.number+' 行（'+label+'）'+(heading?' · '+heading:''),value,reason))
  }
  let cursor=0
- const groups=excelSections.map(([label,headings],i)=>{
+ const definitions=records.some(row=>same(row.cells,excelHeading(excelRelationTypes[0])))?
+  [...excelSections,excelRelationTypes]:excelSections
+ const groups=definitions.map(([label,headings],i)=>{
   for(const [kind,expected] of [['区标题',excelHeading(label)],['表头',headings]]){
    const row=records[cursor++]
    if(!same(row?.cells||[],expected)){
@@ -392,7 +436,7 @@ function packageFromWorkbook(rows){
    }
   }
   const output=[]
-  const next=excelSections[i+1]?.[0]
+  const next=definitions[i+1]?.[0]
   while(cursor<records.length&&!(next&&same(records[cursor].cells,excelHeading(next)))){
    const row=records[cursor++]
    if(row.cells.length>headings.length){
@@ -406,7 +450,7 @@ function packageFromWorkbook(rows){
   }
   return output
  })
- const [domainRows,modelRows,fieldRows,edgeRows,keyRows,layoutRows]=groups
+ const [domainRows,modelRows,fieldRows,edgeRows,keyRows,layoutRows,relationTypeRows]=groups
  const domains=domainRows.map(({cells:[domain]})=>domain)
  const truth=(value,require,column)=>{
   require(value==='是'||value==='否',column,'请填写「是」或「否」。')
@@ -449,6 +493,7 @@ function packageFromWorkbook(rows){
   return {from,to,kind:excelEdgeKinds.indexOf(kind),mult,note}
  })
  const data={models,edges}
+ if(relationTypeRows)data.relationTypes=relationTypeRows.map(({cells:[from,to,field,type]})=>({from,to,field,type}))
  const configured=new Set()
  for(const {cells:[id,pk,keyName,value],require} of keyRows){
   require((byId.has(id)||id===hub)&&!configured.has(id),0,'模型标识未定义或配置重复。')
@@ -494,6 +539,7 @@ function packageFromWorkbook(rows){
   }
   if(section==='models'&&modelRows[i])throw modelRows[i].issue(['id','name','domain','abs'].indexOf(prop),reason)
   if(section==='edges'&&edgeRows[i])throw edgeRows[i].issue(['from','to','kind','mult','note'].indexOf(prop),reason)
+  if(section==='relationTypes'&&relationTypeRows?.[i])throw relationTypeRows[i].issue(['from','to','field','type'].indexOf(prop),reason)
   throw error
  }
  result.database=tableSnapshot(data)
@@ -501,7 +547,7 @@ function packageFromWorkbook(rows){
 }
 
 export {
- parse,validatePackage,projectTables,tableSnapshot,createSQL,packageFormat,workbookRecords,packageFromWorkbook,
+ parse,validatePackage,projectTables,tableSnapshot,preserveRelationTypes,createSQL,packageFormat,workbookRecords,packageFromWorkbook,
  // AI 建模规则与编辑器共用同一份定义，浏览器打包时不引入任何 Node 依赖。
  primitives,collectionElementType,marks,eligible,indexError,validKeyName,sqlName,hub,relations,uniqueName,
  PackageValidationError,importIssue,importPreview,modelPath

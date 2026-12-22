@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import {
-  validatePackage, projectTables, tableSnapshot, createSQL, packageFormat,
+  validatePackage, projectTables, tableSnapshot, preserveRelationTypes, createSQL, packageFormat,
   primitives, marks, eligible, indexError, validKeyName, sqlName, hub, relations
 } from '../../model.mjs'
 
@@ -850,6 +850,15 @@ function computeRisks(base, after, ops, state, diff) {
     riskIndexes(oldModel.id, { indexes: (oldModel.keys?.indexes ?? []).map(columns => columns.map(column => renames.get(column) ?? column)) }, next.keys)
   }
   riskIndexes('@relation', base.data.relationKeys, after.data.relationKeys)
+  const mappingIdentity = ({ from, to, type }) => JSON.stringify([from, to, type])
+  const remainingTypes = new Set(diff.tables.after.mappings.map(mappingIdentity))
+  for (const mapping of diff.tables.before.mappings) {
+    const identity = mappingIdentity(mapping)
+    if (!remainingTypes.has(identity)) {
+      add('relation_type:' + identity, 'relation_type_removed', '移除关联类型「' + mapping.type + '」',
+        '已有 t_relation 记录可能无法被新版本的查询匹配。应用前请确认关系数据的迁移方式。')
+    }
+  }
   // 物理名称变化由投影快照发现：包括显示名驱动的后缀冲突。
   const beforeTables = diff.tables.before.tables, afterTables = diff.tables.after.tables
   const bt = new Map(beforeTables.map(table => [table.id, table])), at = new Map(afterTables.map(table => [table.id, table]))
@@ -911,7 +920,8 @@ export function buildProposal(base, input, authorization) {
       throw new OperationError(error.message || '操作执行失败。', { opIndex: i })
     }
   }
-  const { domains, ...data } = working
+  const { domains, ...nextData } = working
+  const data = preserveRelationTypes(baseSnapshot.data, nextData)
   const snapshot = { domains, data }
   for (const model of data.models) {
     if (primitives.includes(model.name) || data.models.some(other => other.id !== model.id && other.id === model.name)) {

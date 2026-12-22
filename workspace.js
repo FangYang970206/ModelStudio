@@ -52,6 +52,11 @@ async function request(path,method='GET',body){
  return result
 }
 const versionsPath=id=>'/'+id+'/versions'
+function updateVersion(value){
+ // 空列表表示编辑器已经计算过映射，没有需要单独保存的 type。
+ const data={...value.data,relationTypes:value.data.relationTypes??[]}
+ return request(versionsPath(project.id)+'/'+value.id,'PUT',{...value,data})
+}
 let pending=false,writing,delayed
 function persist(){
  pending=true
@@ -73,7 +78,7 @@ async function flush(){
    while(pending){
     const value=active()
     pending=false
-    const result=await request(versionsPath(project.id)+'/'+value.id,'PUT',value)
+    const result=await updateVersion(value)
     value.revision=result.revision
    }
    status('已保存')
@@ -240,7 +245,7 @@ function versionEditor(copy){
      active().name=name
      if(embedded){pending=true;status('待导出',true)}
      else try{
-      const result=await request(versionsPath(project.id)+'/'+active().id,'PUT',active())
+      const result=await updateVersion(active())
       active().revision=result.revision
      }catch(error){active().name=old;throw error}
      refreshVersions()

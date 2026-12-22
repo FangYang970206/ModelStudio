@@ -69,6 +69,7 @@
 .ms-ai-host .threadViewport::-webkit-scrollbar-thumb{background:#d5dedd;border-radius:6px}
 .ms-ai-host .threadViewport::-webkit-scrollbar-track{background:transparent}
 .ms-ai-host .threadLoading{display:grid;justify-items:center;padding:40px 0}
+.ms-ai-host .earlierMessages{display:flex;justify-content:center;margin-bottom:12px}
 .ms-ai-host .ms-loading{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--ai-muted);font-size:13px;padding:18px}
 .ms-ai-host .spinner{display:inline-block;width:15px;height:15px;border:2px solid #d4dfdd;border-top-color:var(--ai-accent);border-radius:50%;animation:aiSpin .75s linear infinite;flex:none}
 .ms-ai-host .spinner.tiny{width:10px;height:10px;border-width:1.5px}

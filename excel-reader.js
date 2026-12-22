@@ -104,6 +104,7 @@ async function readWorkbook(file){
   const stringsLink=links.find(r=>type(r,'sharedStrings'))
   const strings=stringsLink?excelNodes(await xml(target(workbookPath,stringsLink),'sst'),'si').map(excelCellText):[]
   const sheetXML=await xml(target(workbookPath,links.find(r=>type(r,'worksheet')&&r.getAttribute('Id')===sheetId)),'worksheet')
+  let inImportData=false
   rows=excelNodes(sheetXML,'row').map((row,i)=>{
    const number=row.getAttribute('r')||i+1
    const cells=[]
@@ -120,6 +121,7 @@ async function readWorkbook(file){
     const v=excelNodes(cell,'v')[0]?.textContent||''
     const formula=excelNodes(cell,'f')[0]
     if(formula||kind==='e'){
+     if(!inImportData)continue
      const location='Excel 第 '+number+' 行 · '+(address||('第 '+(index+1)+' 列'))
      throw new Error(importIssue(location,formula?'='+formula.textContent:v,'请用文本或数值替换公式或错误值。'))
     }
@@ -127,7 +129,9 @@ async function readWorkbook(file){
     const value=kind==='inlineStr'?excelCellText(cell):kind==='s'?strings[+v]:v
     if(value!=='')cells[index]=value
    }
-   return {number,cells:Array.from(cells,value=>value??'')}
+   const values=Array.from(cells,value=>value??'')
+   if(isExcelImportMarker(values))inImportData=true
+   return {number,cells:values}
   })
  }catch(error){
   if(error.message.startsWith('Excel'))throw error

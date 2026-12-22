@@ -45,6 +45,24 @@ test('样例提案只新增 priority 与有序联合索引，源版本与坐标�
   assert.deepEqual(result.candidate.data.tablePositions, before.data.tablePositions)
 })
 
+test('增加或删除同目标字段引用时保留既有映射 type', () => {
+  const input = minimal()
+  input.data.models[0].fields.push({ name: 'mainProduct', type: '@B', many: false })
+  const [original] = tableSnapshot(input.data).mappings
+  const add = buildProposal(input, [
+    { type: 'add_field', modelId: 'A', field: { name: 'giftProduct', type: '@B', many: false } }
+  ])
+  assert.deepEqual(add.candidate.database.mappings, [original,
+    { from: 'A', to: 'B', field: 'giftProduct', type: 'a_gift_product' }
+  ])
+  assert.deepEqual(add.risks, [])
+  const remove = buildProposal(add.candidate, [
+    { type: 'remove_field', modelId: 'A', fieldName: 'mainProduct' }
+  ])
+  assert.deepEqual(remove.candidate.database.mappings, [add.candidate.database.mappings[1]])
+  assert.ok(remove.risks.some(risk => risk.code === 'relation_type_removed'))
+})
+
 test('修订相对原版本重算完整差异，已消失的中间索引不要求风险确认', () => {
   const first = buildProposal(base, ops)
   const combined = [
