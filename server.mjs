@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parse, validatePackage, packageFormat } from './model.mjs'
+import { parse, validatePackage, packageFormat, PackageValidationError } from './model.mjs'
 import { createAiService } from './ai/server/routes.mjs'
 import { AiError, errorBody } from './ai/server/errors.mjs'
 
@@ -48,7 +48,10 @@ function repository(file) {
   let onSaved=null
   function save(project,id,{name,domains,data,revision}) {
     try { validatePackage({format:packageFormat,name,domains,data},false) }
-    catch { fail(422,'模型、引用或索引配置无效') }
+    catch(error) {
+      if(error instanceof PackageValidationError)fail(422,error.message)
+      throw error
+    }
     const content=JSON.stringify({domains,data})
     if(id) {
       if(!Number.isSafeInteger(revision))fail(400,'缺少修订号')

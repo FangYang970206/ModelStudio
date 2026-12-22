@@ -77,6 +77,7 @@ footer button{padding:4px 9px}
 .compactDialog::backdrop{background:#122c3766;backdrop-filter:blur(2px)}
 .compactDialog form>.row:last-child{background:var(--paper);border-bottom:0}
 .compactDialog .inputs p{margin:0;overflow-wrap:anywhere}
+#importError{white-space:pre-wrap}
 .compactDialog .inputs small{overflow-wrap:anywhere}
 .compactDialog .inputs small:empty{display:none}
 .compactDialog input[aria-invalid=true]{border-color:#c64250}

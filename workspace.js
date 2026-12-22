@@ -274,7 +274,7 @@ const importFile=$('#importFile')
 const importFormats={
  JSON:{accept:'.json,application/json',read:readJSON},
  Excel:{accept:'.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',read:readWorkbook},
- Mermaid:{accept:'.mmd,.mermaid',read:readMermaid,hint:'请选择 Mermaid 类图（classDiagram）或实体关系图（erDiagram）。'}
+ Mermaid:{accept:'.mmd,.mermaid',read:readMermaid}
 }
 let importFormat
 function chooseImport(format){
@@ -303,15 +303,37 @@ importFile.onchange=async()=>{
   }catch(error){issue=error.message}
  })
  if(issue){
-  $('#importError').textContent=issue
-  $('#importHint').textContent=format.hint||'请使用 ModelStudio 导出的对应格式文件作为模板。'
+  $('#importError').textContent=file.name+'\n\n'+issue
   $('#importErrorDialog').showModal()
  }
 }
 async function readJSON(file){
  if(!/\.json$/i.test(file.name))throw new Error('请选择 .json 文件。')
+ let source
+ try{source=await file.text()}catch{throw new Error('JSON 文件无法读取。')}
  let value
- try{value=JSON.parse(await file.text())}catch{throw new Error('文件无法读取或 JSON 语法无效。')}
+ try{value=JSON.parse(source)}catch(error){
+  const match=/\bat position (\d+)(?: \(line \d+ column \d+\))?$/.exec(error.message)
+  const ended=error.message==='Unexpected end of JSON input'
+  let offset=match?Number(match[1]):ended?source.length:undefined
+  let location='JSON 文件开头',excerpt=source.slice(0,120)
+  // 浏览器有时只给出非法字符和附近的片段。能唯一定位时再显示行列。
+  const token=/^Unexpected token '([\s\S]+?)', (?:\.\.\.)?"([\s\S]*)"(?:\.\.\.)? is not valid JSON$/.exec(error.message)
+  if(offset===undefined&&token){
+   const [,character,context]=token
+   const start=source.indexOf(context),index=context.indexOf(character)
+   location='JSON 错误附近'
+   excerpt=context
+   if(start>=0&&start===source.lastIndexOf(context)&&index>=0&&index===context.lastIndexOf(character))offset=start+index
+  }
+  if(offset!==undefined){
+   const preceding=source.slice(0,offset).split(/\r\n?|\n/)
+   location='JSON 第 '+preceding.length+' 行，第 '+(preceding.at(-1).length+1)+' 列'
+   excerpt=source.slice(Math.max(0,offset-60),offset+60)
+  }
+  const reason=ended?'JSON 在此处意外结束，请检查是否缺少内容或闭合符号。':'JSON 语法无效，请检查引号、逗号和括号。'
+  throw new Error(importIssue(location,excerpt,reason))
+ }
  validatePackage(value)
  return value
 }

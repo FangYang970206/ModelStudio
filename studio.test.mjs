@@ -33,7 +33,9 @@ test('seed projection and checked JSON round trip',async t=>{
  validatePackage(item)
  assert.equal(createSQL(projectTables(item.data)),createSQL(projectTables(v.data)))
  item.database.tables[0].name='invalid'
- assert.throws(()=>validatePackage(item))
+ assert.throws(()=>validatePackage(item),/database\.tables\[0\]\.name.*"invalid"/s)
+ item.data.models[0].fields[0].type='unknown_type'
+ assert.throws(()=>validatePackage(item),/data\.models\[0\]\.fields\[0\]\.type.*"unknown_type"/s)
 })
 test('Excel records preserve model data and reject malformed templates',async t=>{
  const {api,close}=await launch()
@@ -55,7 +57,10 @@ test('Excel records preserve model data and reject malformed templates',async t=
  rows.find(({cells})=>cells[0]===model.id&&cells[2]==='model_uuid').cells[3]='[["editedField",""]]'
  assert.equal(packageFromWorkbook(rows).data.models[0].fields[0].name,'editedField')
  rows[fieldIndex].cells[4]='错误'
- assert.throws(()=>packageFromWorkbook(rows),/Excel 第 .+ 行（字段）/)
+ assert.throws(()=>packageFromWorkbook(rows),/Excel 第 .+ 行（字段）.*集合.*"错误"/s)
+ rows[fieldIndex].cells[4]='否'
+ rows[fieldIndex+1].cells[1]='editedField'
+ assert.throws(()=>packageFromWorkbook(rows),new RegExp('Excel 第 '+rows[fieldIndex+1].number+' 行（字段）.*字段名.*"editedField"','s'))
  rows.splice(0,1)
  assert.throws(()=>packageFromWorkbook(rows),/缺少受支持的模型导入数据区/)
 })
@@ -136,8 +141,9 @@ ORDER {
  assert.equal(member.fields[0].length,36)
  assert.deepEqual(commercialOrder.fields,[{name:'member',type:'string',many:false},{name:'quantities',type:'int',many:true}])
  assert.deepEqual(fromEr.data.edges,[{from:member.id,to:commercialOrder.id,kind:1,mult:'0..*',note:'下单'}])
- assert.throws(()=>packageFromMermaid('flowchart TD\nA --> B'),/第 1 行.*classDiagram/)
- assert.throws(()=>packageFromMermaid(classDiagram.replace('decimal','UnknownType')),/第 9 行.*UnknownType/)
+ assert.throws(()=>packageFromMermaid('flowchart TD\nA --> B'),/第 1 行.*classDiagram/s)
+ assert.throws(()=>packageFromMermaid(classDiagram.replace('decimal','UnknownType')),/第 9 行.*UnknownType/s)
+ assert.throws(()=>packageFromMermaid('classDiagram\nclass Example {\n +string(0) amount\n}'),/第 3 行.*length.*string\(0\) amount/s)
  assert.throws(()=>packageFromMermaid('classDiagram\nclass Unclosed {'),/缺少结束花括号/)
 })
 test('project isolation, independent copies, conflict handling and restart',async t=>{
@@ -160,7 +166,8 @@ test('project isolation, independent copies, conflict handling and restart',asyn
  assert.equal((await api(target,'PUT',copy)).revision,2)
  await api(target,'PUT',v,409)
  copy.data.edges[0].to='Missing'
- await api(target,'PUT',{...copy,revision:2},422)
+ const rejected=await api(target,'PUT',{...copy,revision:2},422)
+ assert.match(rejected.message,/data\.edges\[0\]\.to.*"Missing"/s)
  await session.close()
  session=await launch(file)
  assert.equal((await session.api(target)).data.models[0].name,'Edited')

@@ -151,84 +151,167 @@ function tableSnapshot(data){
 }
 const packageFormat='model-editor/v1'
 const validKeyName=name=>/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name)&&new TextEncoder().encode(name).length<=63
-function indexError(indexes,pk,relation){
+function indexError(indexes,pk,relation,report=message=>message){
  const seen=new Set([[pk],...(relation?builtinIndexes.map(i=>i.columns):[])].map(v=>JSON.stringify(v)))
- for(const index of indexes){
-  if(!index.length||new Set(index).size!==index.length)return '索引列不能为空或重复。'
-  if(pk&&index.includes(''))return '请替换索引中已移除的独立主键。'
+ for(const [i,index] of indexes.entries()){
+  if(!index.length||new Set(index).size!==index.length)return report('索引列不能为空或重复。',i)
+  if(pk&&index.includes(''))return report('请替换索引中已移除的独立主键。',i)
   const key=JSON.stringify(index)
-  if(seen.has(key))return '索引与主键或其他索引重复。'
+  if(seen.has(key))return report('索引与主键或其他索引重复。',i)
   seen.add(key)
  }
 }
+function importPreview(value){
+ if(value===undefined)return '（缺失）'
+ let text
+ try{text=JSON.stringify(value)??String(value)}catch{return '（内容无法显示）'}
+ return text.length>400?text.slice(0,400)+'…（已截断）':text
+}
+function importIssue(location,value,reason){
+ return location+'\n内容：'+importPreview(value)+'\n原因：'+reason
+}
+const modelPath=path=>path.reduce((text,key)=>typeof key==='string'&&/^[a-zA-Z_$][\w$]*$/.test(key)?
+ text+(text?'.':'')+key:text+'['+JSON.stringify(key)+']','')||'文件根节点'
+class PackageValidationError extends Error{
+ constructor(path,value,reason){
+  super(importIssue(modelPath(path),value,reason))
+  this.path=path
+  this.value=value
+  this.reason=reason
+ }
+}
+function databaseDifference(actual,expected,path){
+ if(actual===expected)return
+ if(actual&&expected&&typeof actual==='object'&&typeof expected==='object'&&Array.isArray(actual)===Array.isArray(expected)){
+  const keys=new Set([...Object.keys(expected),...Object.keys(actual)])
+  for(const key of keys){
+   const difference=databaseDifference(Object.hasOwn(actual,key)?actual[key]:undefined,
+    Object.hasOwn(expected,key)?expected[key]:undefined,[...path,Array.isArray(expected)?Number(key):key])
+   if(difference)return difference
+  }
+  return
+ }
+ return new PackageValidationError(path,actual,'数据库表或映射与模型不一致，应为 '+importPreview(expected)+'。')
+}
 function validatePackage(value, verifyTables=true){
- const domains=value?.domains
- function check(ok,message){if(!ok)throw new Error(message)}
+ function check(ok,path,actual,reason){if(!ok)throw new PackageValidationError(path,actual,reason)}
  const named=v=>typeof v==='string'&&v.trim()===v&&v.length>0
- const unique=items=>new Set(items).size===items.length
  const bool=v=>typeof v==='boolean'
  const object=v=>v&&typeof v==='object'&&!Array.isArray(v)
- check(value?.format===packageFormat&&named(value.name)&&value.name.length<=40&&Array.isArray(domains)&&domains.length&&domains.length<=256&&domains.every(d=>named(d)&&d.length<=64)&&unique(domains),'请选择本页导出的模型与数据库表 JSON 文件')
- const {data}=value
- check(Array.isArray(data?.models)&&Array.isArray(data.edges),'缺少模型或关系列表')
- check(data.models.every(object)&&data.edges.every(object),'模型或关系记录格式无效')
- const ids=new Set(data.models.map(m=>m.id))
- check(ids.size===data.models.length&&unique(data.models.map(m=>m.name)),'模型名称或标识重复')
- function validateKeys(keys,fields){
+ check(object(value),[],value,'导入数据应为 JSON 对象。')
+ const {format,name,domains,data}=value
+ check(format===packageFormat,['format'],format,'格式标识应为 '+packageFormat+'。')
+ check(named(name)&&name.length<=40,['name'],name,'版本名称应为 1～40 个字符，首尾不能有空白。')
+ check(Array.isArray(domains)&&domains.length&&domains.length<=256,['domains'],domains,'领域列表应包含 1～256 个领域。')
+ const domainNames=new Set()
+ for(const [i,domain] of domains.entries()){
+  check(named(domain)&&domain.length<=64,['domains',i],domain,'领域名称应为 1～64 个字符，首尾不能有空白。')
+  check(!domainNames.has(domain),['domains',i],domain,'领域名称重复。')
+  domainNames.add(domain)
+ }
+ check(Array.isArray(data?.models),['data','models'],data?.models,'模型列表应为数组。')
+ check(Array.isArray(data.edges),['data','edges'],data.edges,'关系列表应为数组。')
+ const ids=new Set(),names=new Set()
+ for(const [i,m] of data.models.entries()){
+  const path=['data','models',i]
+  check(object(m),path,m,'模型记录应为对象。')
+  check(named(m.id)&&/^\w+$/.test(m.id)&&!(m.id in Object.prototype),[...path,'id'],m.id,'模型标识应为有效的字母、数字或下划线组合。')
+  check(!ids.has(m.id),[...path,'id'],m.id,'模型标识重复。')
+  check(named(m.name),[...path,'name'],m.name,'模型名称不能为空，首尾不能有空白。')
+  check(!names.has(m.name),[...path,'name'],m.name,'模型名称重复。')
+  check(Number.isInteger(m.domain)&&domains[m.domain],[...path,'domain'],m.domain,'所属领域索引无效。')
+  check(bool(m.abs),[...path,'abs'],m.abs,'抽象类属性应为布尔值。')
+  ids.add(m.id)
+  names.add(m.name)
+ }
+ function validateKeys(keys,fields,path){
   if(keys===undefined)return
-  check(object(keys),'主键与索引配置格式无效')
+  check(object(keys),path,keys,'主键与索引配置应为对象。')
   const columns=fields?fields.filter(f=>!f.type.startsWith('@')).map(f=>f.name):['type','source_id','target_id']
   const {pk,name,indexes}=keys
-  check(named(name)&&validKeyName(name),'主键列名无效')
+  check(named(name)&&validKeyName(name),[...path,'name'],name,'主键列名无效。')
   if(pk===''){
-   check(fields||!columns.includes(name),'独立主键列名无效')
+   check(fields||!columns.includes(name),[...path,'name'],name,'独立主键列名与现有列重复。')
    columns.push('')
-  }else check(named(pk)&&fields?.some(f=>f.name===pk&&eligible(f)),'主键字段无效')
-  check(Array.isArray(indexes)&&indexes.every(refs=>Array.isArray(refs)&&refs.every(r=>columns.includes(r))),'索引列无效')
-  const error=indexError(indexes,pk,!fields)
-  check(!error,error)
- }
- for(const m of data.models){
-  check(named(m.id)&&/^\w+$/.test(m.id)&&!(m.id in Object.prototype)&&named(m.name)&&Number.isInteger(m.domain)&&domains[m.domain]&&bool(m.abs),'模型标识、名称或所属域无效')
-  check(Array.isArray(m.fields)&&m.fields.every(object)&&unique(m.fields.map(f=>f.name)),'字段列表无效或字段名重复')
-  for(const f of m.fields){
-   check(named(f.name)&&bool(f.many)&&named(f.type)&&(primitives.includes(f.type)||f.type.startsWith('@')&&ids.has(f.type.slice(1))),'字段类型或引用无效')
-   check((f.mark===undefined||Number.isInteger(f.mark)&&marks[f.mark])&&(f.required===undefined||bool(f.required))&&
-    (f.length===undefined||Number.isInteger(f.length)&&f.length>0&&f.length<=10485760),'字段标记、必填性或长度无效')
+  }else check(named(pk)&&fields?.some(f=>f.name===pk&&eligible(f)),[...path,'pk'],pk,'主键字段不存在或不能作为主键。')
+  const indexPath=[...path,'indexes']
+  check(Array.isArray(indexes),indexPath,indexes,'索引配置应为数组。')
+  for(const [i,refs] of indexes.entries()){
+   check(Array.isArray(refs),[...indexPath,i],refs,'索引列应为数组。')
+   for(const [j,ref] of refs.entries())check(columns.includes(ref),[...indexPath,i,j],ref,'索引引用的列不存在。')
   }
-  validateKeys(m.keys,m.fields)
+  indexError(indexes,pk,!fields,(reason,i)=>check(false,[...indexPath,i],indexes[i],reason))
  }
- validateKeys(data.relationKeys)
+ for(const [i,m] of data.models.entries()){
+  const path=['data','models',i],fieldNames=new Set()
+  check(Array.isArray(m.fields),[...path,'fields'],m.fields,'字段列表应为数组。')
+  for(const [j,f] of m.fields.entries()){
+   const field=[...path,'fields',j]
+   check(object(f),field,f,'字段记录应为对象。')
+   check(named(f.name),[...field,'name'],f.name,'字段名不能为空，首尾不能有空白。')
+   check(!fieldNames.has(f.name),[...field,'name'],f.name,'字段名重复。')
+   check(bool(f.many),[...field,'many'],f.many,'集合属性应为布尔值。')
+   check(named(f.type)&&(primitives.includes(f.type)||f.type.startsWith('@')&&ids.has(f.type.slice(1))),
+    [...field,'type'],f.type,'字段类型不受支持，或引用的模型不存在。')
+   check(f.mark===undefined||Number.isInteger(f.mark)&&marks[f.mark],[...field,'mark'],f.mark,'字段标记无效。')
+   check(f.required===undefined||bool(f.required),[...field,'required'],f.required,'非空属性应为布尔值。')
+   check(f.length===undefined||Number.isInteger(f.length)&&f.length>0&&f.length<=10485760,
+    [...field,'length'],f.length,'VARCHAR 长度应为 1～10485760 的整数。')
+   fieldNames.add(f.name)
+  }
+  validateKeys(m.keys,m.fields,[...path,'keys'])
+ }
+ validateKeys(data.relationKeys,undefined,['data','relationKeys'])
  const parents=new Map(),edges=new Set()
- for(const e of data.edges){
+ for(const [i,e] of data.edges.entries()){
+  const path=['data','edges',i]
+  check(object(e),path,e,'关系记录应为对象。')
+  check(ids.has(e.from),[...path,'from'],e.from,'源模型不存在。')
+  check(ids.has(e.to),[...path,'to'],e.to,'目标模型不存在。')
+  check([0,1,2].includes(e.kind),[...path,'kind'],e.kind,'关系类型应为 0（组合）、1（依赖）或 2（泛化）。')
+  check(['','1','0..1','0..*','1..*'].includes(e.mult),[...path,'mult'],e.mult,'多重性应为空、1、0..1、0..* 或 1..*。')
+  check(typeof e.note==='string',[...path,'note'],e.note,'关系标注应为字符串。')
   const key=[e.from,e.to,e.kind].join(':')
-  check(ids.has(e.from)&&ids.has(e.to)&&[0,1,2].includes(e.kind)&&['','1','0..1','0..*','1..*'].includes(e.mult)&&typeof e.note==='string'&&!edges.has(key),'关系无效或重复')
+  check(!edges.has(key),path,e,'相同类型的源模型和目标模型关系重复。')
   edges.add(key)
   if(e.kind===2){
    if(!parents.has(e.from))parents.set(e.from,[])
-   parents.get(e.from).push(e.to)
+   parents.get(e.from).push(i)
   }
  }
  const visiting=new Set()
  function visit(id){
-  check(!visiting.has(id),'泛化关系不能循环继承')
   visiting.add(id)
-  for(const parent of parents.get(id)||[])visit(parent)
+  for(const i of parents.get(id)||[]){
+   const {to}=data.edges[i]
+   check(!visiting.has(to),['data','edges',i,'to'],to,'泛化关系不能循环继承。')
+   visit(to)
+  }
   visiting.delete(id)
   parents.delete(id)
  }
  for(const id of ids)visit(id)
  for(const key of ['positions','logicalPositions','tablePositions']){
   if(data[key]===undefined)continue
-  check(object(data[key]),'布局格式无效')
+  check(object(data[key]),['data',key],data[key],'布局应为对象。')
   for(const [id,p] of Object.entries(data[key])){
-   check((ids.has(id)||key==='tablePositions'&&id===hub)&&object(p)&&Object.keys(p).length===2&&
-    Number.isFinite(p.x)&&Number.isFinite(p.y),'布局坐标无效')
+   const path=['data',key,id]
+   check(ids.has(id)||key==='tablePositions'&&id===hub,path,id,'布局引用的模型不存在。')
+   check(object(p),path,p,'布局坐标应为对象。')
+   check(Number.isFinite(p.x),[...path,'x'],p.x,'X 坐标应为有限数值。')
+   check(Number.isFinite(p.y),[...path,'y'],p.y,'Y 坐标应为有限数值。')
+   for(const prop of Object.keys(p)){
+    check(prop==='x'||prop==='y',[...path,prop],p[prop],'布局只支持 x、y 坐标。')
+   }
   }
  }
- const canonical=obj=>JSON.stringify(obj,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
-  Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)
- if(verifyTables)check(canonical(value.database)===canonical(tableSnapshot(data)),'数据库表或映射与模型不一致')
+ if(verifyTables){
+  // 与导出 JSON 一致，忽略快照中的 undefined 属性和对象键顺序。
+  const actual=value.database===undefined?undefined:JSON.parse(JSON.stringify(value.database))
+  const expected=JSON.parse(JSON.stringify(tableSnapshot(data)))
+  const difference=databaseDifference(actual,expected,['database'])
+  if(difference)throw difference
+ }
 }
 
 const excelMarker='ModelStudio 模型导入数据'
@@ -271,67 +354,90 @@ function workbookRecords(value){
  ]
 }
 function packageFromWorkbook(rows){
- const check=(ok,message)=>{if(!ok)throw new Error(message)}
  const start=rows.findIndex(row=>row.cells[0]===excelMarker&&row.cells[1]==='1'&&row.cells.length===2)
- check(start>=0,'Excel 缺少受支持的模型导入数据区。请从 ModelStudio 重新导出 Excel 模板。')
+ if(start<0){
+  const marker=rows.find(row=>row.cells[0]===excelMarker)
+  if(marker)throw new Error(importIssue('Excel 第 '+marker.number+' 行（导入数据区标识）',marker.cells,'导入数据区标识应为 '+importPreview([excelMarker,'1'])+'。'))
+  throw new Error('Excel 缺少受支持的模型导入数据区。请从 ModelStudio 重新导出 Excel 模板。')
+ }
  const records=rows.slice(start+1).filter(row=>row.cells.length)
  const same=(a,b)=>a.length===b.length&&a.every((value,i)=>value===b[i])
- check(records[0]?.cells[0]==='版本名称'&&records[0].cells.length===2,'Excel 的版本名称行无效。')
- const name=records.shift().cells[1]
+ const versionRow=records.shift()
+ if(versionRow?.cells[0]!=='版本名称'||versionRow.cells.length>2){
+  throw new Error(importIssue('Excel 版本名称'+(versionRow?'（第 '+versionRow.number+' 行）':''),versionRow?.cells,'应依次填写「版本名称」标签和版本名称。'))
+ }
+ const name=versionRow.cells[1]??''
+ function workbookIssue(row,label,heading,value,reason){
+  return new Error(importIssue('Excel 第 '+row.number+' 行（'+label+'）'+(heading?' · '+heading:''),value,reason))
+ }
  let cursor=0
  const groups=excelSections.map(([label,headings],i)=>{
-  check(same(records[cursor++]?.cells||[],excelHeading(label))&&same(records[cursor++]?.cells||[],headings),'Excel 的「'+label+'」区标题或表头无效。')
+  for(const [kind,expected] of [['区标题',excelHeading(label)],['表头',headings]]){
+   const row=records[cursor++]
+   if(!same(row?.cells||[],expected)){
+    throw new Error(importIssue('Excel「'+label+'」'+kind+(row?'（第 '+row.number+' 行）':''),row?.cells,'应为 '+importPreview(expected)+'。'))
+   }
+  }
   const output=[]
   const next=excelSections[i+1]?.[0]
   while(cursor<records.length&&!(next&&same(records[cursor].cells,excelHeading(next)))){
    const row=records[cursor++]
-   const require=(ok,message)=>check(ok,'Excel 第 '+row.number+' 行（'+label+'）'+message+'。')
-   require(row.cells.length<=headings.length,'包含模板之外的列')
-   output.push({cells:headings.map((_,j)=>row.cells[j]??''),require})
+   if(row.cells.length>headings.length){
+    const column=Math.max(headings.length,row.cells.findIndex((cell,j)=>j>=headings.length&&cell!==''))
+    throw workbookIssue(row,label,'第 '+(column+1)+' 列',row.cells[column],'该列超出模板范围。')
+   }
+   const cells=headings.map((_,j)=>row.cells[j]??'')
+   const issue=(column,reason)=>workbookIssue(row,label,headings[column],headings[column]?cells[column]:cells,reason)
+   const require=(ok,column,reason)=>{if(!ok)throw issue(column,reason)}
+   output.push({cells,require,issue})
   }
   return output
  })
  const [domainRows,modelRows,fieldRows,edgeRows,keyRows,layoutRows]=groups
  const domains=domainRows.map(({cells:[domain]})=>domain)
- const truth=(value,require)=>{
-  require(value==='是'||value==='否','请用「是」或「否」填写布尔值')
+ const truth=(value,require,column)=>{
+  require(value==='是'||value==='否',column,'请填写「是」或「否」。')
   return value==='是'
  }
  const models=[],byId=new Map(),byName=new Map()
  for(const {cells:[id,modelName,domain,abs],require} of modelRows){
-  require(id&&!byId.has(id)&&modelName&&!byName.has(modelName),'模型标识或名称为空或重复')
-  require(domains.includes(domain),'所属领域未定义')
-  const model={id,name:modelName,domain:domains.indexOf(domain),abs:truth(abs,require),fields:[]}
+  require(id&&!byId.has(id),0,'模型标识为空或重复。')
+  require(modelName&&!byName.has(modelName),1,'模型名称为空或重复。')
+  require(domains.includes(domain),2,'所属领域未定义。')
+  const model={id,name:modelName,domain:domains.indexOf(domain),abs:truth(abs,require,3),fields:[]}
   models.push(model);byId.set(id,model);byName.set(modelName,model)
  }
  for(const {cells:[id,fieldName,type,category,many,mark,length,required],require} of fieldRows){
-  require(byId.has(id),'模型标识未定义')
-  require(fieldName&&['基础','模型引用'].includes(category),'字段名或类型分类无效')
+  require(byId.has(id),0,'模型标识未定义。')
+  require(fieldName,1,'字段名不能为空。')
+  require(['基础','模型引用'].includes(category),3,'请填写「基础」或「模型引用」。')
   const ref=category==='模型引用'
-  require(ref?byName.has(type):primitives.includes(type),'字段类型未定义')
-  const field={name:fieldName,type:ref?'@'+byName.get(type).id:type,many:truth(many,require)}
+  require(ref?byName.has(type):primitives.includes(type),2,'字段类型不受支持，或引用的模型不存在。')
+  const field={name:fieldName,type:ref?'@'+byName.get(type).id:type,many:truth(many,require,4)}
   if(mark){
-   require(marks.includes(mark),'标记颜色无效')
+   require(marks.includes(mark),5,'标记颜色无效。')
    field.mark=marks.indexOf(mark)
   }
   if(length){
-   require(/^\d+$/.test(length)&&+length>0&&+length<=10485760,'VARCHAR 长度无效')
+   require(/^\d+$/.test(length)&&+length>0&&+length<=10485760,6,'VARCHAR 长度应为 1～10485760 的整数。')
    field.length=+length
   }
-  if(required)field.required=truth(required,require)
+  if(required)field.required=truth(required,require,7)
   byId.get(id).fields.push(field)
  }
  const edges=edgeRows.map(({cells:[from,to,kind,mult,note],require})=>{
-  require(byId.has(from)&&byId.has(to)&&excelEdgeKinds.includes(kind),'关系的模型标识或类型无效')
+  require(byId.has(from),0,'源模型不存在。')
+  require(byId.has(to),1,'目标模型不存在。')
+  require(excelEdgeKinds.includes(kind),2,'请填写「组合」「依赖」或「泛化」。')
   return {from,to,kind:excelEdgeKinds.indexOf(kind),mult,note}
  })
  const data={models,edges}
  const configured=new Set()
  for(const {cells:[id,pk,keyName,value],require} of keyRows){
-  require((byId.has(id)||id===hub)&&!configured.has(id),'模型标识未定义或配置重复')
+  require((byId.has(id)||id===hub)&&!configured.has(id),0,'模型标识未定义或配置重复。')
   let indexes
-  try{indexes=JSON.parse(value)}catch{require(false,'联合索引需填写为 JSON 数组')}
-  require(Array.isArray(indexes),'联合索引需填写为 JSON 数组')
+  try{indexes=JSON.parse(value)}catch{require(false,3,'联合索引需填写为 JSON 数组。')}
+  require(Array.isArray(indexes),3,'联合索引需填写为 JSON 数组。')
   const config={pk,name:keyName,indexes}
   if(id===hub)data.relationKeys=config
   else byId.get(id).keys=config
@@ -339,18 +445,40 @@ function packageFromWorkbook(rows){
  }
  for(const {cells:[label,id,x,y],require} of layoutRows){
   const key=excelPositionKeys.find(([view])=>view===label)?.[1]
-  require(key,'画布名称无效')
+  require(key,0,'画布名称无效。')
   if(!id){
-   require(!Object.hasOwn(data,key)&&!x&&!y,'画布标记重复或无效')
+   require(!Object.hasOwn(data,key),0,'画布标记重复。')
+   require(!x,2,'填写坐标前需要填写模型标识。')
+   require(!y,3,'填写坐标前需要填写模型标识。')
    data[key]=Object.create(null)
    continue
   }
-  require(data[key]&&(byId.has(id)||key==='tablePositions'&&id===hub)&&!Object.hasOwn(data[key],id),'画布或模型标识未定义，或坐标重复')
-  require(x.trim()&&y.trim()&&Number.isFinite(+x)&&Number.isFinite(+y),'坐标无效')
+  require(data[key],0,'缺少该视图的画布标记。')
+  require((byId.has(id)||key==='tablePositions'&&id===hub)&&!Object.hasOwn(data[key],id),1,'模型标识未定义或坐标重复。')
+  require(x.trim()&&Number.isFinite(+x),2,'X 坐标应为有限数值。')
+  require(y.trim()&&Number.isFinite(+y),3,'Y 坐标应为有限数值。')
   data[key][id]={x:+x,y:+y}
  }
  const result={format:packageFormat,name,domains,data}
- validatePackage(result,false)
+ try{validatePackage(result,false)}catch(error){
+  if(!(error instanceof PackageValidationError))throw error
+  const [root,section,i,prop,j,field]=error.path
+  const {reason}=error
+  if(root==='name')throw workbookIssue(versionRow,'版本名称','',name,reason)
+  if(root==='domains'&&domainRows[section])throw domainRows[section].issue(0,reason)
+  if(section==='models'&&prop==='fields'){
+   const row=fieldRows.filter(row=>row.cells[0]===models[i].id)[j]
+   if(row)throw row.issue(['','name','type','','many','mark','length','required'].indexOf(field),reason)
+  }
+  if(section==='relationKeys'||section==='models'&&prop==='keys'){
+   const row=keyRows.find(row=>row.cells[0]===(section==='relationKeys'?hub:models[i].id))
+   const column=['','pk','name','indexes'].indexOf(section==='relationKeys'?i:j)
+   if(row)throw row.issue(column,reason)
+  }
+  if(section==='models'&&modelRows[i])throw modelRows[i].issue(['id','name','domain','abs'].indexOf(prop),reason)
+  if(section==='edges'&&edgeRows[i])throw edgeRows[i].issue(['from','to','kind','mult','note'].indexOf(prop),reason)
+  throw error
+ }
  result.database=tableSnapshot(data)
  return result
 }
@@ -358,5 +486,6 @@ function packageFromWorkbook(rows){
 export {
  parse,validatePackage,projectTables,tableSnapshot,createSQL,packageFormat,workbookRecords,packageFromWorkbook,
  // AI 建模规则与编辑器共用同一份定义，浏览器打包时不引入任何 Node 依赖。
- primitives,marks,eligible,indexError,validKeyName,sqlName,hub,relations,uniqueName
+ primitives,marks,eligible,indexError,validKeyName,sqlName,hub,relations,uniqueName,
+ PackageValidationError,importIssue,importPreview,modelPath
 }

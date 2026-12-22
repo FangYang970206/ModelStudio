@@ -93,9 +93,10 @@ async function readWorkbook(file){
   const target=(from,r)=>excelPath(from,r?.getAttribute('Target'))
   const workbookPath=target('',(await rels('_rels/.rels')).find(r=>type(r,'officeDocument')))
   const sheets=excelNodes(await xml(workbookPath,'workbook'),'sheet')
-  excelCheck(sheets.length===1,'Excel 必须包含一张「模型定义」工作表。')
+  if(sheets.length!==1)throw new Error(importIssue('Excel 工作表',sheets.map(sheet=>sheet.getAttribute('name')),'工作簿应只包含一张「模型定义」工作表。'))
   const sheet=sheets[0]
-  excelCheck(sheet.getAttribute('name')==='模型定义','Excel 缺少「模型定义」工作表。')
+  const sheetName=sheet.getAttribute('name')
+  if(sheetName!=='模型定义')throw new Error(importIssue('Excel 工作表名称',sheetName,'工作表名称应为「模型定义」。'))
   const parts=workbookPath.split('/')
   parts.splice(parts.length-1,0,'_rels')
   const links=await rels(parts.join('/')+'.rels')
@@ -117,8 +118,11 @@ async function readWorkbook(file){
     next=index+1
     const kind=cell.getAttribute('t')
     const v=excelNodes(cell,'v')[0]?.textContent||''
-    const formula=excelNodes(cell,'f').length
-    excelCheck(!formula&&kind!=='e','Excel 第 '+number+' 行包含公式或错误值，请填写文本或数值。')
+    const formula=excelNodes(cell,'f')[0]
+    if(formula||kind==='e'){
+     const location='Excel 第 '+number+' 行 · '+(address||('第 '+(index+1)+' 列'))
+     throw new Error(importIssue(location,formula?'='+formula.textContent:v,'请用文本或数值替换公式或错误值。'))
+    }
     excelCheck(kind!=='s'||/^\d+$/.test(v)&&+v<strings.length)
     const value=kind==='inlineStr'?excelCellText(cell):kind==='s'?strings[+v]:v
     if(value!=='')cells[index]=value

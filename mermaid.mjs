@@ -1,4 +1,4 @@
-import {primitives,uniqueName,eligible,hub,packageFormat,validatePackage,tableSnapshot} from './model.mjs'
+import {primitives,uniqueName,eligible,hub,packageFormat,validatePackage,tableSnapshot,PackageValidationError,importIssue,modelPath} from './model.mjs'
 
 // Mermaid 图本身定义模型、字段和关系。注释只保存图语法无法表达的 ModelStudio 数据。
 const mermaidMarker='%% ModelStudio/v1 '
@@ -86,17 +86,21 @@ function mermaidField(text,isEr,fail){
 function packageFromMermaid(source,fallbackName){
  const lines=source.split(/\r\n?|\n/)
  const declarations=new Map(),edgeRecords=[],namespaces=[]
- let diagram,metadata,block,inFrontmatter=false
+ const lineIssue=(index,reason,field)=>new Error(importIssue('Mermaid 第 '+(index+1)+' 行'+(field?' · '+field:''),lines[index],reason))
+ let diagram,metadata,metadataLine,block,blockLine,inFrontmatter=false
  for(const [index,raw] of lines.entries()){
   let line=raw.trim()
-  const fail=message=>{throw new Error('Mermaid 第 '+(index+1)+' 行：'+message+'。')}
+  const fail=(message,field)=>{throw lineIssue(index,message+'。',field)}
   if(!diagram&&line==='---'){inFrontmatter=!inFrontmatter;continue}
   if(inFrontmatter||!line)continue
   if(line.startsWith(mermaidMarker)){
    if(diagram!=='classDiagram'||metadata)fail('ModelStudio 注释的位置或数量无效')
    try{metadata=JSON.parse(line.slice(mermaidMarker.length))}
    catch{fail('ModelStudio 注释不是有效的 JSON')}
-   if(!metadata||!Array.isArray(metadata.models)||!Array.isArray(metadata.domains))fail('ModelStudio 注释结构无效')
+   if(!metadata||typeof metadata!=='object'||Array.isArray(metadata))fail('ModelStudio 注释应为 JSON 对象','ModelStudio 注释')
+   if(!Array.isArray(metadata.models))fail('模型注释应为数组','ModelStudio 注释 · models')
+   if(!Array.isArray(metadata.domains))fail('领域注释应为数组','ModelStudio 注释 · domains')
+   metadataLine=index
    continue
   }
   if(line.startsWith('%%'))continue
@@ -110,14 +114,14 @@ function packageFromMermaid(source,fallbackName){
   if(!/#\d+;$/.test(line))line=line.replace(/;$/,'').trimEnd()
   const getModel=token=>{
    const id=mermaidUnescape(mermaidUnquote(token))
-   if(!declarations.has(id))declarations.set(id,{alias:id,name:id,domain:namespaces.at(-1)||'默认域',abs:false,fields:[]})
+   if(!declarations.has(id))declarations.set(id,{alias:id,name:id,domain:namespaces.at(-1)?.name||'默认域',line:index,abs:false,fields:[]})
    return declarations.get(id)
   }
   const addField=(model,member)=>{
    const annotation=/^<<([^>]+)>>$/.exec(member)
    if(!isEr&&annotation){model.abs||=/^(?:abstract|interface)$/i.test(annotation[1]);return}
    const field=mermaidField(member,isEr,fail)
-   if(field)model.fields.push({...field,fail})
+   if(field)model.fields.push({...field,fail,line:index})
   }
   if(block){
    if(line==='}')block=undefined
@@ -127,7 +131,7 @@ function packageFromMermaid(source,fallbackName){
   if(/^(?:accTitle|accDescr)\s*:/.test(line))continue
   const namespace=!isEr&&/^namespace\s+([\p{L}\p{N}_.-]+)(?:\["([^"]+)"\])?\s*\{$/u.exec(line)
   if(namespace){
-   namespaces.push(mermaidUnescape(namespace[2]||namespace[1]))
+   namespaces.push({name:mermaidUnescape(namespace[2]||namespace[1]),line:index})
    continue
   }
   if(line==='}'&&namespaces.length){namespaces.pop();continue}
@@ -139,9 +143,9 @@ function packageFromMermaid(source,fallbackName){
    const kind=isEr?Number(arrow==='..'):arrow.includes('|')?2:/[*o]/.test(arrow)?0:1
    const mult=isEr?{'||':'1','o|':'0..1','o{':'0..*','|{':'1..*'}[rightMult]:
     mermaidMultiplicity.get(((reverse?leftMult:rightMult)||'').trim().toLowerCase())
-   if(mult===undefined)fail('不支持此关系基数')
+   if(mult===undefined)fail('不支持此关系基数','多重性')
    const note=mermaidUnescape(isEr?mermaidUnquote(rawNote):rawNote)
-   edgeRecords.push({from:reverse?b:a,to:reverse?a:b,kind,mult,note})
+   edgeRecords.push({from:reverse?b:a,to:reverse?a:b,kind,mult,note,line:index})
    continue
   }
   const annotation=!isEr&&mermaidAnnotation.exec(line)
@@ -156,8 +160,11 @@ function packageFromMermaid(source,fallbackName){
   if(!declaration)fail('无法识别此模型、字段或关系语句')
   const [,alias,label,stereotype,body]=isEr?[...declaration.slice(0,3),undefined,declaration[3]]:declaration
   const model=getModel(alias)
-  if(label)model.name=mermaidUnescape(mermaidUnquote(label.trim()))
-  if(namespaces.length)model.domain=namespaces.at(-1)
+  if(label){
+   model.name=mermaidUnescape(mermaidUnquote(label.trim()))
+   model.line=index
+  }
+  if(namespaces.length)model.domain=namespaces.at(-1).name
   model.abs||=/^(?:abstract|interface)$/i.test(stereotype||'')
   if(body===undefined)continue
   if(body.endsWith('}')){
@@ -165,17 +172,22 @@ function packageFromMermaid(source,fallbackName){
   }else{
    if(body)fail('请将字段移到下一行')
    block=model
+   blockLine=index
   }
  }
  if(!diagram)throw new Error('Mermaid 文件缺少图类型声明。')
- if(block||namespaces.length)throw new Error('Mermaid 中的模型或命名空间缺少结束花括号。')
+ if(block||namespaces.length)throw lineIssue(block?blockLine:namespaces.at(-1).line,'模型或命名空间缺少结束花括号。')
 
  const modelMetadata=new Map()
- for(const entry of metadata?.models||[]){
-  if(!entry||typeof entry.id!=='string'||!Number.isInteger(entry.domain)||!Array.isArray(entry.fields)||
-   !metadata.domains[entry.domain]||modelMetadata.has('Model_'+entry.id)){
-   throw new Error('Mermaid 的 ModelStudio 模型注释无效。')
+ for(const [i,entry] of (metadata?.models||[]).entries()){
+  const path='ModelStudio 注释 · models['+i+']'
+  const check=(ok,field,value,reason)=>{
+   if(!ok)throw new Error(importIssue('Mermaid 第 '+(metadataLine+1)+' 行 · '+path+field,value,reason))
   }
+  check(entry&&typeof entry==='object'&&!Array.isArray(entry),'',entry,'模型注释应为对象。')
+  check(typeof entry.id==='string'&&!modelMetadata.has('Model_'+entry.id),'.id',entry.id,'模型标识无效或重复。')
+  check(Number.isInteger(entry.domain)&&metadata.domains[entry.domain],'.domain',entry.domain,'所属领域索引无效。')
+  check(Array.isArray(entry.fields),'.fields',entry.fields,'字段注释应为数组。')
   modelMetadata.set('Model_'+entry.id,entry)
  }
  const domains=[...(metadata?.domains||[])]
@@ -194,8 +206,9 @@ function packageFromMermaid(source,fallbackName){
   model.domain=domains.indexOf(domain)
   model.id=extra?.id??(nativeIds.has(model.alias)?model.alias:uniqueName(usedIds,'Model',63))
  }
- const byName=new Map([...declarations.values()].map(m=>[m.name,m]))
- const models=[...declarations.values()].map(({id,alias,name,domain,abs,fields:records})=>{
+ const declared=[...declarations.values()]
+ const byName=new Map(declared.map(m=>[m.name,m]))
+ const models=declared.map(({id,alias,name,domain,abs,fields:records})=>{
   const extra=modelMetadata.get(alias)
   const fieldInfo=new Map((extra?.fields||[]).map(f=>[f?.name,f]))
   const fields=records.map(({type,name,many,fail})=>{
@@ -203,7 +216,7 @@ function packageFromMermaid(source,fallbackName){
    const base=lengthMatch?.[1]||type.replace(mermaidDecimalPrecision,'$1')
    const ref=diagram==='classDiagram'&&!primitives.includes(base)&&(declarations.get(base)||byName.get(base))
    const primitive=primitives.includes(base)?base:mermaidPrimitive.get(base.toLowerCase())
-   if(!ref&&!primitive)fail('字段「'+name+'」使用了不支持的类型「'+type+'」')
+   if(!ref&&!primitive)fail('字段「'+name+'」使用了不支持的类型「'+type+'」','字段类型')
    const field={name,type:ref?'@'+ref.id:primitive,many}
    if(lengthMatch)field.length=Number(lengthMatch[2])
    const info=fieldInfo.get(name)
@@ -222,11 +235,29 @@ function packageFromMermaid(source,fallbackName){
  for(const key of mermaidLayouts){
   const layout=metadata?.[key]
   if(layout===undefined)continue
-  if(!layout||typeof layout!=='object'||Array.isArray(layout))throw new Error('Mermaid 的 ModelStudio 布局注释无效。')
+  if(!layout||typeof layout!=='object'||Array.isArray(layout)){
+   throw new Error(importIssue('Mermaid 第 '+(metadataLine+1)+' 行 · ModelStudio 注释 · '+key,layout,'布局注释应为对象。'))
+  }
   data[key]=Object.fromEntries(Object.entries(layout).filter(([id])=>ids.has(id)||key==='tablePositions'&&id===hub))
  }
  const value={format:packageFormat,name:metadata?.name??(fallbackName?.trim().slice(0,40)||'Mermaid'),domains:domains.length?domains:['默认域'],data}
- validatePackage(value,false)
+ try{validatePackage(value,false)}catch(error){
+  if(!(error instanceof PackageValidationError))throw error
+  const [root,section,i,prop,j,field]=error.path
+  const model=section==='models'?declared[i]:undefined
+  const extra=modelMetadata.get(model?.alias)
+  const fieldRecord=prop==='fields'?model?.fields[j]:undefined
+  const fieldInfo=extra?.fields.find(f=>f?.name===fieldRecord?.name)
+  const path=modelPath(error.path)
+  const fromMetadata=metadataLine!==undefined&&(root!=='data'||section==='relationKeys'||mermaidLayouts.includes(section)||
+   extra&&(prop==='id'||prop==='keys'||fieldInfo?.[field]!==undefined))
+  if(fromMetadata){
+   throw new Error(importIssue('Mermaid 第 '+(metadataLine+1)+' 行 · ModelStudio 注释 · '+path,error.value,error.reason))
+  }
+  const line=fieldRecord?.line??model?.line??(section==='edges'?edgeRecords[i]?.line:undefined)
+  if(line!==undefined)throw lineIssue(line,error.reason,path)
+  throw error
+ }
  value.database=tableSnapshot(data)
  return value
 }
