@@ -334,8 +334,7 @@ async function readJSON(file){
   const reason=ended?'JSON 在此处意外结束，请检查是否缺少内容或闭合符号。':'JSON 语法无效，请检查引号、逗号和括号。'
   throw new Error(importIssue(location,excerpt,reason))
  }
- validatePackage(value)
- return value
+ return validatePackage(value,true,{allowCollectionSuffix:true})
 }
 function snapshot(payload){
  const data=JSON.stringify(payload).replaceAll('<','\\u003c')

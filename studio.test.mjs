@@ -37,6 +37,75 @@ test('seed projection and checked JSON round trip',async t=>{
  item.data.models[0].fields[0].type='unknown_type'
  assert.throws(()=>validatePackage(item),/data\.models\[0\]\.fields\[0\]\.type.*"unknown_type"/s)
 })
+test('JSON accepts inline collection types and re-exports the canonical model and database',async t=>{
+ const {api,close}=await launch()
+ t.after(close)
+ const data={models:[
+  {id:'Order',name:'订单',domain:0,abs:false,fields:[
+   {name:'tags',type:'string',many:true,required:true},
+   {name:'counts',type:'int',many:true,mark:5},
+   {name:'products',type:'@Product',many:true},
+   {name:'title',type:'string',many:false,length:50}
+  ]},
+  {id:'Product',name:'商品',domain:0,abs:false,fields:[]}
+ ],edges:[{from:'Order',to:'Product',kind:0,mult:'1..*',note:'包含'}]}
+ const canonical=JSON.parse(JSON.stringify({format:packageFormat,name:'集合',domains:['业务'],data,database:tableSnapshot(data)}))
+ const input=structuredClone(canonical)
+ const [tags,counts,products]=input.data.models[0].fields
+ Object.assign(tags,{type:'string[*]',many:false})
+ counts.type='int[]'
+ delete counts.many
+ products.type='@Product[*]'
+ assert.deepEqual(validatePackage(input,true,{allowCollectionSuffix:true}),canonical)
+ assert.equal(tags.type,'string[*]')
+ const saved=await api('/1/versions','POST',input)
+ assert.deepEqual((await api('/1/versions/'+saved.id)).data,data)
+ assert.match(createSQL(projectTables(saved.data)),/"tags" JSONB NOT NULL/)
+ assert.deepEqual(canonical.database.mappings,[{from:'Order',to:'Product',type:'订单_商品',field:'products'}])
+ assert.deepEqual(packageFromMermaid(createMermaid(canonical)).data,data)
+ for(const [type,many,error] of [
+  ['unknown[*]',false,/\.type.*"unknown\[\*\]"/s],
+  ['@Missing[*]',false,/\.type.*"@Missing\[\*\]"/s],
+  ['string[*][*]',true,/\.type.*"string\[\*\]\[\*\]"/s],
+  ['string[*]','false',/\.many.*"false"/s],
+  ['string',undefined,/\.many.*缺失/s]
+ ]){
+  const invalid=structuredClone(input)
+  Object.assign(invalid.data.models[0].fields[0],{type,many})
+  assert.throws(()=>validatePackage(invalid,true,{allowCollectionSuffix:true}),error)
+ }
+ input.database.tables[0].columns.find(column=>column.field==='tags').type='VARCHAR(255)'
+ assert.throws(()=>validatePackage(input,true,{allowCollectionSuffix:true}),/database\.tables\[0\]\.columns\[1\]\.type.*JSONB/s)
+})
+test('Excel accepts collection suffixes and preserves model names ending in a suffix',()=>{
+ const data={models:[
+  {id:'Order',name:'订单',domain:0,abs:false,fields:[
+   {name:'tags',type:'string',many:true},{name:'counts',type:'int',many:true},
+   {name:'products',type:'@Product',many:true},{name:'literal',type:'@Literal',many:false}
+  ]},
+  {id:'Product',name:'商品',domain:0,abs:false,fields:[]},
+  {id:'Literal',name:'报价[*]',domain:0,abs:false,fields:[]}
+ ],edges:[]}
+ const value={name:'集合',domains:['业务'],data}
+ const rows=workbookRecords(value).map(({cells},i)=>({number:i+1,cells:cells.map(String)}))
+ const fieldRow=name=>rows.find(({cells})=>cells[0]==='Order'&&cells[1]===name).cells
+ fieldRow('tags').splice(2,3,'string[*]','基础','否')
+ fieldRow('counts').splice(2,3,'int[]','基础','')
+ fieldRow('products').splice(2,3,'商品[*]','模型引用','是')
+ const imported=packageFromWorkbook(rows)
+ assert.deepEqual(imported.data,data)
+ validatePackage(imported)
+ const reexported=workbookRecords(imported).flatMap(({cells})=>cells[0]==='Order'&&cells.length===8?[cells.slice(1,5)]:[])
+ assert.deepEqual(reexported,[
+  ['tags','string','基础','是'],['counts','int','基础','是'],
+  ['products','商品','模型引用','是'],['literal','报价[*]','模型引用','否']
+ ])
+ fieldRow('tags')[4]='错误'
+ assert.throws(()=>packageFromWorkbook(rows),/Excel 第 .+ 行（字段）.*集合.*"错误"/s)
+ fieldRow('products')[2]='缺失模型[*]'
+ fieldRow('tags')[4]=''
+ assert.throws(()=>packageFromWorkbook(rows),/Excel 第 .+ 行（字段）.*字段类型.*"缺失模型\[\*\]"/s)
+})
 test('Excel records preserve model data and reject malformed templates',async t=>{
  const {api,close}=await launch()
  t.after(close)

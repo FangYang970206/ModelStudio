@@ -63,6 +63,8 @@
 
 JSON 和 Excel 结构或数据校验失败时会显示原因。早期 Excel 导出缺少「模型导入数据」，请从版本重新导出。旧编辑器中自行保存的版本可通过 JSON 逐个迁入。
 
+JSON 和 Excel 导入接受 `string[*]`、`string[]` 等集合写法。后缀表示集合，即使 JSON 的 `many` 为 `false` 或 Excel 的「集合」为「否」也会按集合导入。有后缀时可以省略集合属性。模型引用也支持后缀，例如 JSON 中的 `@Product[*]`，或 Excel 中类型分类为「模型引用」时的「商品[*]」。Excel 优先匹配完整模型名。重新导出时，JSON 使用 `"type": "string", "many": true`，Excel 将「字段类型」写为 `string`、「集合」写为「是」。JSON 的数据库快照需与归一化后的模型匹配，基础类型集合对应 `JSONB`。
+
 Mermaid 类图中的模型类型字段会导入为字段引用，连线会独立导入为显式关系。ModelStudio 导出的注释保存领域、字段标记、主键、联合索引和布局，保留注释即可在重新导入时恢复这些数据。编辑图时，如改名或删除了索引使用的字段，请同步更新注释中对应的配置。导入外部 ER 图时，关系保留目标端基数，主键仅转换 ModelStudio 支持的单字段文本主键。
 
 ## 开发
@@ -75,6 +77,7 @@ AI 代码位于 `ai/model/`（严格操作、Diff、投影）、`ai/server/`（S
 npm test           # 编辑器和 AI 回归，使用临时数据库和假服务
 npm run test:ai    # AI 引擎、范围隔离、协议故障、技能和迁移等回归
 npm run test:e2e   # Playwright 真实浏览器端到端，需本机已有 Chromium（见下）
+node scripts/e2e-import-export.mjs   # 实际文件导入导出，使用内存 SQLite
 node scripts/e2e-ai-interactions.mjs   # Chromium 交互专项，证据保存到系统临时目录
 npm run build:ai   # 重建 output/ai/assistant.js 与 assistant.css
 ```

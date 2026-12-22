@@ -28,7 +28,8 @@ function zip(files){
 }
 // 在同一张工作表中保留模型、物理列和索引，关联说明写入 Excel 单元格批注。
 const excelXML=value=>esc(String(value)
- .replace(/_x([0-9a-f]{4})_/gi,'_x005F_x$1_')
+ // 转义字面量的下划线，保留大小写，也覆盖共用下划线的相邻序列。
+ .replace(/_(?=x[0-9a-f]{4})/gi,'_x005F_')
  .replace(/[\x00-\x08\x0b-\x0d\x0e-\x1f\ufffe\uffff]/g,ch=>'_x'+ch.charCodeAt(0).toString(16).padStart(4,'0')+'_'))
 function noteFiles(notes,ss){
  const comments=notes.map(({ref,text})=>'<comment ref="'+ref+'" authorId="0"><text><t xml:space="preserve">'+excelXML(text)+'</t></text></comment>').join('')

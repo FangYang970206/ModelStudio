@@ -47,12 +47,13 @@ function repository(file) {
   }
   let onSaved=null
   function save(project,id,{name,domains,data,revision}) {
-    try { validatePackage({format:packageFormat,name,domains,data},false) }
+    let validated
+    try { validated=validatePackage({format:packageFormat,name,domains,data},false,{allowCollectionSuffix:true}) }
     catch(error) {
       if(error instanceof PackageValidationError)fail(422,error.message)
       throw error
     }
-    const content=JSON.stringify({domains,data})
+    const content=JSON.stringify({domains,data:validated.data})
     if(id) {
       if(!Number.isSafeInteger(revision))fail(400,'缺少修订号')
       const result=sql.prepare('UPDATE versions SET name=?,content=?,revision=revision+1 WHERE project_id=? AND id=? AND revision=?')

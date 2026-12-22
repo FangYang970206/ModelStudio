@@ -1,4 +1,4 @@
-import {primitives,uniqueName,eligible,hub,packageFormat,validatePackage,tableSnapshot,PackageValidationError,importIssue,modelPath} from './model.mjs'
+import {primitives,collectionElementType,uniqueName,eligible,hub,packageFormat,validatePackage,tableSnapshot,PackageValidationError,importIssue,modelPath} from './model.mjs'
 
 // Mermaid 图本身定义模型、字段和关系。注释只保存图语法无法表达的 ModelStudio 数据。
 const mermaidMarker='%% ModelStudio/v1 '
@@ -78,9 +78,9 @@ function mermaidField(text,isEr,fail){
  }
  if(!name)fail('字段名不能为空')
  type=mermaidUnescape(type.trim())
- const list=/^(?:List|Array|Set|Collection)[~<](.+)[~>]$/i.exec(type)||/^(.+?)\[(?:\*)?\]$/.exec(type)
- if(list)type=list[1].trim()
- return {name:mermaidUnescape(name.trim()),type,many:!!list,primary}
+ const elementType=/^(?:List|Array|Set|Collection)[~<](.+)[~>]$/i.exec(type)?.[1]||collectionElementType(type)
+ if(elementType)type=elementType.trim()
+ return {name:mermaidUnescape(name.trim()),type,many:!!elementType,primary}
 }
 
 function packageFromMermaid(source,fallbackName){

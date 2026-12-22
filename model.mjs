@@ -1,4 +1,9 @@
 const primitives=['string','boolean','int','long','float','double','decimal','date','datetime','json','enum','Enum','ValueRangeType','string / condition.expression']
+function collectionElementType(type){
+ if(typeof type!=='string')return
+ if(type.endsWith('[*]'))return type.slice(0,-3)
+ if(type.endsWith('[]'))return type.slice(0,-2)
+}
 const marks=['无','红色','橙色','黄色','绿色','蓝色','紫色']
 const fills=['FFFFFF','FFDCDC','FFE3C6','FFF2B3','D2F4DE','DBEAFF','EADCFF']
 function parse(source){
@@ -193,7 +198,7 @@ function databaseDifference(actual,expected,path){
  }
  return new PackageValidationError(path,actual,'数据库表或映射与模型不一致，应为 '+importPreview(expected)+'。')
 }
-function validatePackage(value, verifyTables=true){
+function validatePackage(value, verifyTables=true, {allowCollectionSuffix=false}={}){
  function check(ok,path,actual,reason){if(!ok)throw new PackageValidationError(path,actual,reason)}
  const named=v=>typeof v==='string'&&v.trim()===v&&v.length>0
  const bool=v=>typeof v==='boolean'
@@ -242,24 +247,30 @@ function validatePackage(value, verifyTables=true){
   }
   indexError(indexes,pk,!fields,(reason,i)=>check(false,[...indexPath,i],indexes[i],reason))
  }
+ const normalizedModels=allowCollectionSuffix?[]:null
  for(const [i,m] of data.models.entries()){
   const path=['data','models',i],fieldNames=new Set()
+  const normalizedFields=allowCollectionSuffix?[]:null
   check(Array.isArray(m.fields),[...path,'fields'],m.fields,'字段列表应为数组。')
   for(const [j,f] of m.fields.entries()){
    const field=[...path,'fields',j]
    check(object(f),field,f,'字段记录应为对象。')
    check(named(f.name),[...field,'name'],f.name,'字段名不能为空，首尾不能有空白。')
    check(!fieldNames.has(f.name),[...field,'name'],f.name,'字段名重复。')
-   check(bool(f.many),[...field,'many'],f.many,'集合属性应为布尔值。')
-   check(named(f.type)&&(primitives.includes(f.type)||f.type.startsWith('@')&&ids.has(f.type.slice(1))),
+   const elementType=allowCollectionSuffix?collectionElementType(f.type):undefined
+   const type=elementType||f.type
+   check(bool(f.many)||elementType&&f.many===undefined,[...field,'many'],f.many,'集合属性应为布尔值。')
+   check(named(type)&&(primitives.includes(type)||type.startsWith('@')&&ids.has(type.slice(1))),
     [...field,'type'],f.type,'字段类型不受支持，或引用的模型不存在。')
    check(f.mark===undefined||Number.isInteger(f.mark)&&marks[f.mark],[...field,'mark'],f.mark,'字段标记无效。')
    check(f.required===undefined||bool(f.required),[...field,'required'],f.required,'非空属性应为布尔值。')
    check(f.length===undefined||Number.isInteger(f.length)&&f.length>0&&f.length<=10485760,
     [...field,'length'],f.length,'VARCHAR 长度应为 1～10485760 的整数。')
    fieldNames.add(f.name)
+   normalizedFields?.push(elementType?{...f,type,many:true}:f)
   }
-  validateKeys(m.keys,m.fields,[...path,'keys'])
+  validateKeys(m.keys,normalizedFields??m.fields,[...path,'keys'])
+  normalizedModels?.push({...m,fields:normalizedFields})
  }
  validateKeys(data.relationKeys,undefined,['data','relationKeys'])
  const parents=new Map(),edges=new Set()
@@ -305,13 +316,15 @@ function validatePackage(value, verifyTables=true){
    }
   }
  }
+ const normalizedData=normalizedModels?{...data,models:normalizedModels}:data
  if(verifyTables){
   // 与导出 JSON 一致，忽略快照中的 undefined 属性和对象键顺序。
   const actual=value.database===undefined?undefined:JSON.parse(JSON.stringify(value.database))
-  const expected=JSON.parse(JSON.stringify(tableSnapshot(data)))
+  const expected=JSON.parse(JSON.stringify(tableSnapshot(normalizedData)))
   const difference=databaseDifference(actual,expected,['database'])
   if(difference)throw difference
  }
+ return normalizedModels?{...value,data:normalizedData}:value
 }
 
 const excelMarker='ModelStudio 模型导入数据'
@@ -412,8 +425,12 @@ function packageFromWorkbook(rows){
   require(fieldName,1,'字段名不能为空。')
   require(['基础','模型引用'].includes(category),3,'请填写「基础」或「模型引用」。')
   const ref=category==='模型引用'
-  require(ref?byName.has(type):primitives.includes(type),2,'字段类型不受支持，或引用的模型不存在。')
-  const field={name:fieldName,type:ref?'@'+byName.get(type).id:type,many:truth(many,require,4)}
+  // 导出的引用使用模型名称。优先查找原名，以保留名称本身包含集合后缀的模型。
+  const elementType=ref&&byName.has(type)?undefined:collectionElementType(type)
+  const base=elementType||type
+  require(ref?byName.has(base):primitives.includes(base),2,'字段类型不受支持，或引用的模型不存在。')
+  const isCollection=many===''&&elementType?true:truth(many,require,4)
+  const field={name:fieldName,type:ref?'@'+byName.get(base).id:base,many:!!elementType||isCollection}
   if(mark){
    require(marks.includes(mark),5,'标记颜色无效。')
    field.mark=marks.indexOf(mark)
@@ -486,6 +503,6 @@ function packageFromWorkbook(rows){
 export {
  parse,validatePackage,projectTables,tableSnapshot,createSQL,packageFormat,workbookRecords,packageFromWorkbook,
  // AI 建模规则与编辑器共用同一份定义，浏览器打包时不引入任何 Node 依赖。
- primitives,marks,eligible,indexError,validKeyName,sqlName,hub,relations,uniqueName,
+ primitives,collectionElementType,marks,eligible,indexError,validKeyName,sqlName,hub,relations,uniqueName,
  PackageValidationError,importIssue,importPreview,modelPath
 }
